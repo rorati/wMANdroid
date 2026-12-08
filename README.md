@@ -2,14 +2,14 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-transparent-white.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/brand/logo-transparent-black.svg">
-    <img alt="MANdroid" src="docs/brand/logo-transparent-black.svg" width="260">
+    <img alt="wMANdroid" src="docs/brand/logo-transparent-black.svg" width="260">
   </picture>
 </p>
 
-<h1 align="center">MANdroid</h1>
+<h1 align="center">wMANdroid</h1>
 
 <p align="center">
-  Native Android client built with <strong>Material 3 Expressive</strong> to control the <strong>webMAN MOD</strong> plugin over your local network.
+  Native Android client built with <strong>Material 3 Expressive</strong> to control the <a href="https://github.com/aldostools/webMAN-MOD"><strong>webMAN MOD</strong></a> plugin over your local network.
 </p>
 
 <p align="center">
@@ -28,7 +28,7 @@
 
 ## Overview
 
-**MANdroid** (`com.webman.android`) is a native Android application written in **Kotlin + Jetpack Compose** to monitor and control consoles running **webMAN MOD** over LAN HTTP.
+**wMANdroid** (`com.webman.android`) is a native Android application written in **Kotlin + Jetpack Compose** to monitor and control consoles running [**webMAN MOD**](https://github.com/aldostools/webMAN-MOD) over LAN HTTP.
 
 The client is engineered around the constraints of the console's embedded HTTP server (`MAX_WWW_THREADS = 8`):
 
@@ -60,19 +60,19 @@ The client is engineered around the constraints of the console's embedded HTTP s
   - Verified `.pkg` installation and deletion workflow reporting exact states (`In progress`, `Completed`, `Could not confirm`, `Failed`) without false failure banners.
 - **File Manager & Transfers**
   - Directory browser on the console, built-in text editor, and transfer queue.
-- **App & webMAN MOD Settings**
+- **App & [webMAN MOD](https://github.com/aldostools/webMAN-MOD) Settings**
   - Multi-console profile management over LAN.
   - Light/Dark/System theme, Dynamic Color (Android 12+), and built-in language switcher (**Follow device language**, **Português (Brasil)**, **English (United States)**).
   - Toggle to show or hide top bar power buttons on Home.
   - Optional background monitoring service and **Overheat alert on Android** (disabled by default), synced with the console's dynamic thermal target.
-  - Full **webMAN MOD** server settings form organized into 10 sections with search, horizontal filter pills, save verification, and confirmation dialogs for sensitive actions.
+  - Full [**webMAN MOD**](https://github.com/aldostools/webMAN-MOD) server settings form organized into 10 sections with search, horizontal filter pills, save verification, and confirmation dialogs for sensitive actions.
 
 ---
 
 ## Requirements
 
 - **Android 8.0 (API 26)** or higher.
-- A console connected to the **same local network (Wi-Fi/LAN)** with **webMAN MOD** running and reachable over HTTP (tested on `webMAN MOD 1.47.50`).
+- A console connected to the **same local network (Wi-Fi/LAN)** with [**webMAN MOD**](https://github.com/aldostools/webMAN-MOD) running and reachable over HTTP (tested on [webMAN MOD](https://github.com/aldostools/webMAN-MOD) `1.47.50`).
 
 ---
 
@@ -82,7 +82,7 @@ Grab the prebuilt APK from the releases page:
 
 👉 **[GitHub Releases — rorati/mandroid](https://github.com/rorati/mandroid/releases)**
 
-- Current release asset: **`MANdroid-v0.2.0.apk`** (paired with `SHA256SUMS.txt` for checksum verification).
+- Current release asset: **`MANdroid-v0.2.0.apk`** (published under the previous `MANdroid` name; paired with `SHA256SUMS.txt` for checksum verification — the next update will adopt the **wMANdroid** name).
 - When installing outside an app store, grant permission to install apps from unknown sources if prompted by Android.
 - This build is signed with the standard `Android Debug` development key, allowing direct in-place upgrades over `v0.1.0`.
 
@@ -128,7 +128,7 @@ The built APK is output to `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Visual Identity (`docs/brand/`)
 
-Official monochrome vector brand assets live in `docs/brand/` (from the **MANdroid Material 3** kit):
+Current monochrome vector brand assets in `docs/brand/` belong to the previous identity (**MANdroid Material 3**) and will be updated to the new **wMANdroid** signature in the next release:
 
 | Asset | Purpose |
 |---|---|
@@ -145,7 +145,7 @@ Official monochrome vector brand assets live in `docs/brand/` (from the **MANdro
 
 | Permission | Purpose |
 |---|---|
-| `INTERNET` | Local-network HTTP communication with the **webMAN MOD** server |
+| `INTERNET` | Local-network HTTP communication with the [**webMAN MOD**](https://github.com/aldostools/webMAN-MOD) server |
 | `ACCESS_NETWORK_STATE` / `ACCESS_WIFI_STATE` | Check local network availability before and during requests |
 | `POST_NOTIFICATIONS` | Show optional persistent status notifications and overheat alerts on Android 13+ |
 | `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_DATA_SYNC` | Keep optional background status and thermal monitoring active |
@@ -156,4 +156,4 @@ Official monochrome vector brand assets live in `docs/brand/` (from the **MANdro
 
 Licensed under the **[GNU General Public License v3.0](LICENSE)**.
 
-**MANdroid** is an independent client built for the open-source **webMAN MOD** ecosystem and is not affiliated with, sponsored by, or endorsed by any hardware or platform trademark holders.
+**wMANdroid** is an independent client built for the open-source [**webMAN MOD**](https://github.com/aldostools/webMAN-MOD) ecosystem and is not affiliated with, sponsored by, or endorsed by any hardware or platform trademark holders.

@@ -2,14 +2,14 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-transparent-white.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/brand/logo-transparent-black.svg">
-    <img alt="MANdroid" src="docs/brand/logo-transparent-black.svg" width="260">
+    <img alt="wMANdroid" src="docs/brand/logo-transparent-black.svg" width="260">
   </picture>
 </p>
 
-<h1 align="center">MANdroid</h1>
+<h1 align="center">wMANdroid</h1>
 
 <p align="center">
-  Cliente Android nativo em <strong>Material 3 Expressive</strong> para controlar o plugin <strong>webMAN MOD</strong> pela rede local.
+  Cliente Android nativo em <strong>Material 3 Expressive</strong> para controlar o plugin <a href="https://github.com/aldostools/webMAN-MOD"><strong>webMAN MOD</strong></a> pela rede local.
 </p>
 
 <p align="center">
@@ -28,7 +28,7 @@
 
 ## Visão geral
 
-O **MANdroid** (`com.webman.android`) é um aplicativo Android nativo em **Kotlin + Jetpack Compose** para monitorar e controlar consoles com **webMAN MOD** na rede local via HTTP.
+O **wMANdroid** (`com.webman.android`) é um aplicativo Android nativo em **Kotlin + Jetpack Compose** para monitorar e controlar consoles com [**webMAN MOD**](https://github.com/aldostools/webMAN-MOD) na rede local via HTTP.
 
 O cliente foi projetado respeitando as limitações do servidor HTTP embarcado no console (`MAX_WWW_THREADS = 8`):
 
@@ -60,19 +60,19 @@ O cliente foi projetado respeitando as limitações do servidor HTTP embarcado n
   - Fluxo verificado para instalação e exclusão de arquivos `.pkg`, diferenciando estados reais (`Em andamento`, `Concluído`, `Não foi possível confirmar` e `Falhou`) sem falsos erros.
 - **Gerenciador de Arquivos e Transferências**
   - Navegação de diretórios no console, editor de texto integrado e fila de transferências.
-- **Configurações do aplicativo e do webMAN MOD**
+- **Configurações do aplicativo e do [webMAN MOD](https://github.com/aldostools/webMAN-MOD)**
   - Gerenciamento de múltiplos perfis de console na rede local.
   - Tema claro/escuro/sistema, suporte a Cores Dinâmicas (Android 12+) e seletor de idioma integrado (**Seguir idioma do celular**, **Português (Brasil)** e **English (United States)**).
   - Controle de exibição dos botões de energia na barra superior do Início.
   - Serviço opcional de notificação contínua em segundo plano e **Alerta de superaquecimento no Android** (desligado por padrão), com acompanhamento do limite térmico dinâmico configurado no console.
-  - Formulário completo de configurações do **webMAN MOD** organizado em 10 seções com busca, filtros horizontais, validação de salvamento e confirmações para ações sensíveis.
+  - Formulário completo de configurações do [**webMAN MOD**](https://github.com/aldostools/webMAN-MOD) organizado em 10 seções com busca, filtros horizontais, validação de salvamento e confirmações para ações sensíveis.
 
 ---
 
 ## Requisitos
 
 - **Android 8.0 (API 26)** ou superior.
-- Console conectado à **mesma rede local (Wi-Fi/LAN)** com o plugin **webMAN MOD** ativo e acessível via HTTP (testado com `webMAN MOD 1.47.50`).
+- Console conectado à **mesma rede local (Wi-Fi/LAN)** com o plugin [**webMAN MOD**](https://github.com/aldostools/webMAN-MOD) ativo e acessível via HTTP (testado com [webMAN MOD](https://github.com/aldostools/webMAN-MOD) `1.47.50`).
 
 ---
 
@@ -82,7 +82,7 @@ Baixe o pacote pronto na página de lançamentos:
 
 👉 **[GitHub Releases — rorati/mandroid](https://github.com/rorati/mandroid/releases)**
 
-- Arquivo da versão atual: **`MANdroid-v0.2.0.apk`** (acompanhado de `SHA256SUMS.txt` para verificação de integridade).
+- Arquivo da versão atual: **`MANdroid-v0.2.0.apk`** (publicado com o nome anterior `MANdroid`; acompanhado de `SHA256SUMS.txt` para verificação de integridade — a próxima atualização adotará o nome **wMANdroid**).
 - Por ser distribuído fora de loja oficial, autorize a instalação de fontes desconhecidas no Android quando solicitado.
 - O APK desta versão utiliza a chave de assinatura padrão de desenvolvimento (`Android Debug`), mantendo compatibilidade direta de atualização sobre instalações anteriores da `v0.1.0`.
 
@@ -128,7 +128,7 @@ O APK compilado é gerado em `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Identidade visual (`docs/brand/`)
 
-Os ativos vetoriais oficiais do projeto ficam em `docs/brand/` (derivados do kit monocromático **MANdroid Material 3**):
+Os ativos vetoriais monocromáticos atuais em `docs/brand/` pertencem à identidade anterior (**MANdroid Material 3**) e serão atualizados para a nova assinatura **wMANdroid** na próxima versão:
 
 | Arquivo | Uso |
 |---|---|
@@ -145,7 +145,7 @@ Os ativos vetoriais oficiais do projeto ficam em `docs/brand/` (derivados do kit
 
 | Permissão | Finalidade |
 |---|---|
-| `INTERNET` | Comunicação HTTP na rede local com o servidor do **webMAN MOD** |
+| `INTERNET` | Comunicação HTTP na rede local com o servidor do [**webMAN MOD**](https://github.com/aldostools/webMAN-MOD) |
 | `ACCESS_NETWORK_STATE` / `ACCESS_WIFI_STATE` | Verificar conectividade de rede local antes e durante as requisições |
 | `POST_NOTIFICATIONS` | Exibir notificação persistente opcional e alertas térmicos no Android 13+ |
 | `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_DATA_SYNC` | Manter monitoramento contínuo opcional de status e temperatura em segundo plano |
@@ -156,4 +156,4 @@ Os ativos vetoriais oficiais do projeto ficam em `docs/brand/` (derivados do kit
 
 Distribuído sob a licença **[GNU General Public License v3.0](LICENSE)**.
 
-O **MANdroid** é um projeto independente voltado ao controle do **webMAN MOD** em rede local e não possui afiliação, patrocínio ou endosso de fabricantes de hardware ou plataformas proprietárias.
+O **wMANdroid** é um projeto independente voltado ao controle do [**webMAN MOD**](https://github.com/aldostools/webMAN-MOD) em rede local e não possui afiliação, patrocínio ou endosso de fabricantes de hardware ou plataformas proprietárias.

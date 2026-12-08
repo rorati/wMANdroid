@@ -100,7 +100,7 @@ import com.webman.android.model.PackageSource
 import com.webman.android.model.SystemMetrics
 import com.webman.android.model.connectionKey
 import com.webman.android.ui.components.LocalSnackbarHostState
-import com.webman.android.ui.components.MandroidLogoLoadingIndicator
+import com.webman.android.ui.components.WmandroidLogoLoadingIndicator
 import com.webman.android.ui.components.OfflineBanner
 import com.webman.android.ui.components.WebmanExpressiveDialog
 import com.webman.android.ui.i18n.AppLocale
@@ -508,7 +508,7 @@ fun PackageManagerScreen(
                                         modifier = stepItemModifier(reducedMotion, placementSpec).fillMaxWidth().padding(MdSpacing.lg),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        MandroidLogoLoadingIndicator(contained = true)
+                                        WmandroidLogoLoadingIndicator(contained = true)
                                     }
                                 }
                             } else if (uiState.items.isEmpty()) {

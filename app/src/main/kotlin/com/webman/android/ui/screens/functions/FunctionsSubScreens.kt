@@ -103,7 +103,7 @@ import com.webman.android.model.ConnectionState
 import com.webman.android.model.PackageAvailability
 import com.webman.android.model.connectionKey
 import com.webman.android.ui.components.LocalSnackbarHostState
-import com.webman.android.ui.components.MandroidLogoLoadingIndicator
+import com.webman.android.ui.components.WmandroidLogoLoadingIndicator
 import com.webman.android.ui.components.OfflineBanner
 import com.webman.android.ui.components.WebmanExpressiveDialog
 import com.webman.android.ui.i18n.AppLocale
@@ -712,7 +712,7 @@ fun NetworkContentScreen(
                         "loading" -> {
                             item(key = "net_loading") {
                                 Box(modifier = Modifier.fillMaxWidth().padding(MdSpacing.lg), contentAlignment = Alignment.Center) {
-                                    MandroidLogoLoadingIndicator()
+                                    WmandroidLogoLoadingIndicator()
                                 }
                             }
                         }
@@ -995,7 +995,7 @@ fun UpdatesCatalogScreen(
                             item(key = "cat_loading") {
                                 Box(modifier = Modifier.fillMaxWidth().padding(MdSpacing.lg), contentAlignment = Alignment.Center) {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(MdSpacing.sm)) {
-                                        MandroidLogoLoadingIndicator()
+                                        WmandroidLogoLoadingIndicator()
                                         Text(AppLocale.tr("Consultando catálogo wm_apps.xml no console...", "Querying wm_apps.xml catalog on console..."), style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
@@ -1204,8 +1204,8 @@ fun WebmanHelpScreen(onNavigateBack: () -> Unit) {
                         "Full edition includes VPAD, complete File Manager, LAN network content, full PS3MAPI, USB000 Redirect and external Game Data. In Lite edition, unavailable features are disabled with notice."
                     ),
                     AppLocale.tr("Modo Admin e senha", "Admin mode & password") to AppLocale.tr(
-                        "Comandos de gravação, pacotes, arquivos e PS3MAPI exigem o modo Admin ativo. O MANdroid só envia a senha cadastrada quando o console responde ADMIN Disabled, protegendo o limite de 3 tentativas do webMAN MOD.",
-                        "Write commands, packages, files and PS3MAPI require active Admin mode. MANdroid only sends stored password when console responds ADMIN Disabled, protecting webMAN MOD's 3-attempt limit."
+                        "Comandos de gravação, pacotes, arquivos e PS3MAPI exigem o modo Admin ativo. O wMANdroid só envia a senha cadastrada quando o console responde ADMIN Disabled, protegendo o limite de 3 tentativas do webMAN MOD.",
+                        "Write commands, packages, files and PS3MAPI require active Admin mode. wMANdroid only sends stored password when console responds ADMIN Disabled, protecting webMAN MOD's 3-attempt limit."
                     ),
                     AppLocale.tr("Menu principal (XMB)", "Main menu (XMB)") to AppLocale.tr(
                         "Operações como instalar .pkg, abrir menu VSH, compactar ZIP ou aplicar certos bloqueios exigem que o console esteja fora de jogos, no menu principal (XMB).",

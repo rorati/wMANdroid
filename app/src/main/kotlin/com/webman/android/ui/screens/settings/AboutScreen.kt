@@ -60,7 +60,7 @@ fun AboutScreen(
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = AppLocale.tr("Voltar", "Back"))
                     }
                 },
-                title = { Text(AppLocale.tr("Sobre o MANdroid", "About MANdroid")) },
+                title = { Text(AppLocale.tr("Sobre o wMANdroid", "About wMANdroid")) },
             )
         },
     ) { innerPadding ->
@@ -86,11 +86,11 @@ fun AboutScreen(
                     ) {
                         Image(
                             painter = painterResource(id = logoRes),
-                            contentDescription = AppLocale.tr("Logo do MANdroid", "MANdroid logo"),
+                            contentDescription = AppLocale.tr("Logo do wMANdroid", "wMANdroid logo"),
                             modifier = Modifier.size(136.dp),
                         )
                         Text(
-                            text = "MANdroid",
+                            text = "wMANdroid",
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
                         )

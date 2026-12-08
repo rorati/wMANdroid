@@ -143,7 +143,7 @@ import com.webman.android.model.WebmanEdition
 import com.webman.android.ui.components.AppSettingsButton
 import com.webman.android.ui.components.ConsoleSelectorChip
 import com.webman.android.ui.components.LocalSnackbarHostState
-import com.webman.android.ui.components.MandroidLogoLoadingIndicator
+import com.webman.android.ui.components.WmandroidLogoLoadingIndicator
 import com.webman.android.ui.components.WebmanExpressiveDialog
 import com.webman.android.ui.i18n.AppLocale
 import com.webman.android.ui.i18n.localizedBody
@@ -865,7 +865,7 @@ fun WebmanSettingsScreen(
                                     modifier = Modifier.fillMaxWidth().padding(vertical = MdSpacing.lg),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    MandroidLogoLoadingIndicator()
+                                    WmandroidLogoLoadingIndicator()
                                 }
                             }
                         }

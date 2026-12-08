@@ -613,7 +613,7 @@ fun AppSettingsScreen(
                                 Column(modifier = Modifier.weight(1f).padding(end = MdSpacing.sm)) {
                                     Text(AppLocale.tr("Notificar na TV ao conectar", "Notify on TV when connecting"), style = MaterialTheme.typography.bodyLarge)
                                     Text(
-                                        text = AppLocale.tr("Envia um aviso na tela do console via webMAN MOD sempre que o MANdroid se conectar com sucesso.", "Sends a notice on the console screen via webMAN MOD whenever MANdroid connects successfully."),
+                                        text = AppLocale.tr("Envia um aviso na tela do console via webMAN MOD sempre que o wMANdroid se conectar com sucesso.", "Sends a notice on the console screen via webMAN MOD whenever wMANdroid connects successfully."),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -708,7 +708,7 @@ fun AppSettingsScreen(
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             Column(verticalArrangement = Arrangement.spacedBy(MdSpacing.xs)) {
-                                Text(AppLocale.tr("Cache de capas do MANdroid", "MANdroid cover cache"), style = MaterialTheme.typography.titleSmall)
+                                Text(AppLocale.tr("Cache de capas do wMANdroid", "wMANdroid cover cache"), style = MaterialTheme.typography.titleSmall)
                                 Text(
                                     text = "${AppLocale.tr("Espaço ocupado localmente", "Local space used")}: ${SystemMetrics.formatStorageBytes(uiState.coverCacheSizeBytes)}",
                                     style = MaterialTheme.typography.bodySmall,
@@ -732,12 +732,12 @@ fun AppSettingsScreen(
                     }
                 }
 
-                // 7. Sobre o MANdroid
-                item(key = "about_mandroid") {
+                // 7. Sobre o wMANdroid
+                item(key = "about_wmandroid") {
                     val itemMod = if (reducedMotion) Modifier else Modifier.animateItem(placementSpec = placementSpec)
                     ClickableSettingCard(
                         icon = Icons.Rounded.Info,
-                        title = AppLocale.tr("Sobre o MANdroid", "About MANdroid"),
+                        title = AppLocale.tr("Sobre o wMANdroid", "About wMANdroid"),
                         subtitle = AppLocale.tr("Versão do app, marca e opção para rever apresentação inicial", "App version, branding, and option to replay the initial presentation"),
                         onClick = onOpenAbout,
                         modifier = itemMod,

@@ -57,7 +57,7 @@ import com.webman.android.model.ConnectionState
 import com.webman.android.model.ThermalChartPoint
 import com.webman.android.model.connectionKey
 import com.webman.android.ui.components.LocalSnackbarHostState
-import com.webman.android.ui.components.MandroidLogoLoadingIndicator
+import com.webman.android.ui.components.WmandroidLogoLoadingIndicator
 import com.webman.android.ui.i18n.AppLocale
 import com.webman.android.ui.theme.MdSpacing
 import com.webman.android.ui.theme.rememberReducedMotion
@@ -137,7 +137,7 @@ fun ThermalChartScreen(
                             }
                             if (uiState.isLoadingThermalChart && points.isEmpty()) {
                                 Box(modifier = Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
-                                    MandroidLogoLoadingIndicator()
+                                    WmandroidLogoLoadingIndicator()
                                 }
                             } else if (points.isEmpty()) {
                                 Text(

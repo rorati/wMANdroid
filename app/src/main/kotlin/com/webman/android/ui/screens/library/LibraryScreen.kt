@@ -124,7 +124,7 @@ import com.webman.android.ui.components.AppSettingsButton
 import com.webman.android.ui.components.ConsoleSelectorChip
 import com.webman.android.ui.components.GameCoverImage
 import com.webman.android.ui.components.LocalSnackbarHostState
-import com.webman.android.ui.components.MandroidLogoLoadingIndicator
+import com.webman.android.ui.components.WmandroidLogoLoadingIndicator
 import com.webman.android.ui.components.WebmanExpressiveDialog
 import com.webman.android.ui.components.displayLabel
 import com.webman.android.ui.components.placeholderIcon
@@ -454,7 +454,7 @@ fun LibraryScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(MdSpacing.md),
                             ) {
-                                MandroidLogoLoadingIndicator()
+                                WmandroidLogoLoadingIndicator()
                                 Text(
                                     text = AppLocale.tr("Carregando jogos do console...", "Loading console games..."),
                                     style = MaterialTheme.typography.bodyMedium,

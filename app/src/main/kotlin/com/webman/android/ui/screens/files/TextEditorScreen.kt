@@ -46,7 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.webman.android.data.network.WebmanEndpoints
 import com.webman.android.ui.components.LocalSnackbarHostState
-import com.webman.android.ui.components.MandroidLogoLoadingIndicator
+import com.webman.android.ui.components.WmandroidLogoLoadingIndicator
 import com.webman.android.ui.components.WebmanExpressiveDialog
 import com.webman.android.ui.i18n.AppLocale
 import com.webman.android.ui.theme.MdSpacing
@@ -136,7 +136,7 @@ fun TextEditorScreen(
             when {
                 uiState.isLoadingEditor -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        MandroidLogoLoadingIndicator()
+                        WmandroidLogoLoadingIndicator()
                     }
                 }
                 uiState.editorLoadError != null -> {

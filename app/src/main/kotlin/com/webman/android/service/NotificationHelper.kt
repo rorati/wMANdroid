@@ -20,7 +20,7 @@ import com.webman.android.model.RemoteOverheatAlert
 import com.webman.android.model.WebmanPluginSettings
 import com.webman.android.ui.i18n.AppLocale
 
-/** Canais e utilitários de notificação do MANdroid. */
+/** Canais e utilitários de notificação do wMANdroid. */
 object NotificationHelper {
 
     const val CHANNEL_CONNECTION = "mandroid_connection"
@@ -106,7 +106,7 @@ object NotificationHelper {
         val statusText = connectionText(connectionState, thermalMonitoringEnabled)
         return NotificationCompat.Builder(context, CHANNEL_CONNECTION)
             .setSmallIcon(R.drawable.mandroid_monochrome)
-            .setContentTitle(consoleName.ifBlank { "MANdroid" })
+            .setContentTitle(consoleName.ifBlank { "wMANdroid" })
             .setContentText(statusText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(statusText))
             .setOngoing(true)

@@ -87,8 +87,8 @@ import com.webman.android.model.Ps3Profile
 import com.webman.android.service.ConsoleMonitorService
 import com.webman.android.ui.components.ConsoleSwitcherSheet
 import com.webman.android.ui.components.LocalSnackbarHostState
-import com.webman.android.ui.components.MandroidLogoLoadingIndicator
-import com.webman.android.ui.components.MandroidOpeningSplash
+import com.webman.android.ui.components.WmandroidLogoLoadingIndicator
+import com.webman.android.ui.components.WmandroidOpeningSplash
 import com.webman.android.ui.components.TopSnackbarHost
 import com.webman.android.ui.screens.connect.ConnectScreen
 import com.webman.android.ui.screens.connect.ConnectViewModel
@@ -398,7 +398,7 @@ fun WebmanNavGraph(
             }
 
             // Splash de abertura (uma vez por cold launch)
-            MandroidOpeningSplash(
+            WmandroidOpeningSplash(
                 visible = showSplash,
                 onFinished = {
                     container.hasPlayedOpeningAnimation = true
@@ -790,7 +790,7 @@ private fun NavHostController.navigateToTab(tab: TopDestination) {
 private fun LoadingRoot() {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Box(contentAlignment = Alignment.Center) {
-            MandroidLogoLoadingIndicator(size = 64.dp)
+            WmandroidLogoLoadingIndicator(size = 64.dp)
         }
     }
 }

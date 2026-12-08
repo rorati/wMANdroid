@@ -324,11 +324,11 @@ interface WebmanRepository {
     ): Result<Unit> = Result.success(Unit)
 
     companion object {
-        const val DEFAULT_CONNECT_POPUP_MESSAGE = "MANdroid conectado com sucesso!"
+        const val DEFAULT_CONNECT_POPUP_MESSAGE = "wMANdroid conectado com sucesso!"
 
         fun defaultConnectPopupMessage(): String = AppLocale.tr(
-            "MANdroid conectado com sucesso!",
-            "MANdroid connected successfully!",
+            "wMANdroid conectado com sucesso!",
+            "wMANdroid connected successfully!",
         )
     }
 }

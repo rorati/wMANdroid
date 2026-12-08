@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicReference
  * Cliente FTP passivo leve em Kotlin puro para envio de arquivos ao webMAN MOD.
  *
  * Respeita o comportamento de `webMAN-MOD/include/ftp/ftp.h`:
- * - Envia `USER anonymous`, `PASS mandroid`, `TYPE I`, `PASV`;
+ * - Envia `USER anonymous`, `PASS wmandroid`, `TYPE I`, `PASV`;
  * - Conecta o socket de dados logo após receber `227 (...)`, ANTES de enviar `STOR <path>`;
  * - Aguarda `226` de confirmação final antes de retornar sucesso;
  * - Executa `DELE <path>` (best-effort) se houver cancelamento ou falha para não deixar lixo parcial;
@@ -77,7 +77,7 @@ class WebmanFtpClient {
                 sendCommand(writer, "USER anonymous")
                 val userReply = readReply(reader)
                 if (userReply.code == 331) {
-                    sendCommand(writer, "PASS ${password.ifBlank { "mandroid@local" }}")
+                    sendCommand(writer, "PASS ${password.ifBlank { "wmandroid@local" }}")
                     expectCode(readReply(reader), 230)
                 } else {
                     expectCode(userReply, 230)

@@ -144,7 +144,7 @@ import com.webman.android.ui.components.GameCoverImage
 import com.webman.android.ui.components.LocalSnackbarHostState
 import com.webman.android.ui.components.WebmanExpressiveDialog
 import com.webman.android.ui.components.displayLabel
-import com.webman.android.ui.components.MandroidLogoLoadingIndicator
+import com.webman.android.ui.components.WmandroidLogoLoadingIndicator
 import com.webman.android.ui.components.rememberConnectionStatusVisual
 import com.webman.android.ui.i18n.AppLocale
 import com.webman.android.ui.theme.ExpressiveIconContainer
@@ -246,7 +246,7 @@ fun DashboardScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    AnimatedMandroidTitle(
+                    AnimatedWmandroidTitle(
                         alreadyAnimated = hasAnimatedTitle,
                         activeConsoleKey = uiState.activeProfile?.id,
                         onAnimationFinished = onTitleAnimated,
@@ -691,7 +691,7 @@ fun DashboardScreen(
 }
 
 @Composable
-private fun AnimatedMandroidTitle(
+private fun AnimatedWmandroidTitle(
     alreadyAnimated: Boolean,
     activeConsoleKey: String?,
     onAnimationFinished: () -> Unit,
@@ -751,7 +751,7 @@ private fun AnimatedMandroidTitle(
     Box(contentAlignment = Alignment.CenterStart) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && trailFactor > 0.05f) {
             Text(
-                text = "MANdroid",
+                text = "wMANdroid",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -762,7 +762,7 @@ private fun AnimatedMandroidTitle(
                 },
             )
             Text(
-                text = "MANdroid",
+                text = "wMANdroid",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -785,7 +785,7 @@ private fun AnimatedMandroidTitle(
         }
 
         Text(
-            text = "MANdroid",
+            text = "wMANdroid",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
@@ -1091,7 +1091,7 @@ private fun ConnectingCard(modifier: Modifier = Modifier) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(MdSpacing.md),
             ) {
-                MandroidLogoLoadingIndicator(size = 40.dp, contained = true)
+                WmandroidLogoLoadingIndicator(size = 40.dp, contained = true)
                 Text(
                     text = AppLocale.tr("Conectando ao console...", "Connecting to console..."),
                     style = MaterialTheme.typography.bodyLarge,
@@ -2034,7 +2034,7 @@ private fun HomeAppsCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(MdSpacing.md),
                     ) {
-                        MandroidLogoLoadingIndicator(size = 32.dp, contained = true)
+                        WmandroidLogoLoadingIndicator(size = 32.dp, contained = true)
                         Text(
                             text = AppLocale.tr("Carregando títulos do XMB...", "Loading XMB titles..."),
                             style = MaterialTheme.typography.bodyMedium,
@@ -2267,8 +2267,8 @@ private fun TemperatureAndFanCard(
                             )
                         } else {
                             AppLocale.tr(
-                                "Alerta remoto de superaquecimento do plugin indisponível por HTTP; o MANdroid continua exibindo as temperaturas consultadas.",
-                                "Plugin remote overheat alert unavailable via HTTP; MANdroid keeps showing polled temperatures.",
+                                "Alerta remoto de superaquecimento do plugin indisponível por HTTP; o wMANdroid continua exibindo as temperaturas consultadas.",
+                                "Plugin remote overheat alert unavailable via HTTP; wMANdroid keeps showing polled temperatures.",
                             )
                         },
                         style = MaterialTheme.typography.bodySmall,

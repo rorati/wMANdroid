@@ -64,7 +64,7 @@ import kotlin.math.absoluteValue
 
 /**
  * Guia introdutório de 4 páginas exibido no primeiro acesso após instalação nova
- * ou reaberto manualmente em Sobre o MANdroid.
+ * ou reaberto manualmente em Sobre o wMANdroid.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -208,12 +208,12 @@ private fun WelcomePage(isDarkBg: Boolean) {
         val logoRes = if (isDarkBg) R.drawable.mandroid_logo_dark else R.drawable.mandroid_logo_light
         Image(
             painter = painterResource(id = logoRes),
-            contentDescription = AppLocale.tr("Marca do MANdroid", "MANdroid brand"),
+            contentDescription = AppLocale.tr("Marca do wMANdroid", "wMANdroid brand"),
             modifier = Modifier.size(164.dp),
         )
         Spacer(modifier = Modifier.height(MdSpacing.lg))
         Text(
-            text = "MANdroid",
+            text = "wMANdroid",
             style = MaterialTheme.typography.displaySmall,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground,
@@ -221,7 +221,7 @@ private fun WelcomePage(isDarkBg: Boolean) {
         )
         Spacer(modifier = Modifier.height(MdSpacing.sm))
         Text(
-            text = AppLocale.tr("Boas-vindas ao MANdroid", "Welcome to MANdroid"),
+            text = AppLocale.tr("Boas-vindas ao wMANdroid", "Welcome to wMANdroid"),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.primary,
             textAlign = TextAlign.Center,
@@ -273,7 +273,7 @@ private fun ConnectPage(
         )
         Spacer(modifier = Modifier.height(MdSpacing.md))
         Text(
-            text = AppLocale.tr("O MANdroid se comunica com o webMAN MOD usando a mesma rede Wi-Fi local. Adicione agora pelo endereço IP ou avance para configurar depois.", "MANdroid communicates with webMAN MOD over the same local Wi-Fi network. Add it now by IP address or continue to set up later."),
+            text = AppLocale.tr("O wMANdroid se comunica com o webMAN MOD usando a mesma rede Wi-Fi local. Adicione agora pelo endereço IP ou avance para configurar depois.", "wMANdroid communicates with webMAN MOD over the same local Wi-Fi network. Add it now by IP address or continue to set up later."),
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,

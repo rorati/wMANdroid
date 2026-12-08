@@ -121,14 +121,14 @@ data class ConnectionStatusVisual(
 )
 
 /**
- * Indicador de carregamento com o símbolo do MANdroid, usando componentes Material 3 Expressive.
+ * Indicador de carregamento com o símbolo do wMANdroid, usando componentes Material 3 Expressive.
  * - `contained = true` usa `ContainedLoadingIndicator` (fundo preenchido).
  * - `contained = false` usa `LoadingIndicator` (apenas o spinner).
- * O símbolo do MANdroid é renderizado dentro do indicador, respeitando `rememberReducedMotion()`.
+ * O símbolo do wMANdroid é renderizado dentro do indicador, respeitando `rememberReducedMotion()`.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun MandroidLogoLoadingIndicator(
+fun WmandroidLogoLoadingIndicator(
     modifier: Modifier = Modifier,
     size: Dp = 56.dp,
     contained: Boolean = true,
@@ -184,14 +184,14 @@ fun MandroidLogoLoadingIndicator(
 }
 
 /**
- * Splash de abertura do MANdroid exibido uma única vez por lançamento a frio do app.
+ * Splash de abertura do wMANdroid exibido uma única vez por lançamento a frio do app.
  * - Duração ~750ms (normal) ou ~180ms (reducedMotion).
- * - Mostra o logotipo completo MANdroid (dark/light por luminância) + badge sutil da marca.
+ * - Mostra o logotipo completo wMANdroid (dark/light por luminância) + badge sutil da marca.
  * - Suporta tap-to-skip limpo; nunca bloqueia navegação após conclusão.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun MandroidOpeningSplash(
+fun WmandroidOpeningSplash(
     visible: Boolean,
     onFinished: () -> Unit,
 ) {
@@ -220,7 +220,7 @@ fun MandroidOpeningSplash(
                     animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
                 )
         },
-        label = "mandroidOpeningSplash",
+        label = "wmandroidOpeningSplash",
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
@@ -231,7 +231,7 @@ fun MandroidOpeningSplash(
                     .fillMaxSize()
                     .clickable(onClick = onFinished)
                     .semantics {
-                        contentDescription = AppLocale.tr("Apresentação inicial do MANdroid", "MANdroid opening splash")
+                        contentDescription = AppLocale.tr("Apresentação inicial do wMANdroid", "wMANdroid opening splash")
                     },
                 contentAlignment = Alignment.Center,
             ) {

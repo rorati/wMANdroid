@@ -41,7 +41,7 @@ class AppContainer(context: Context) {
 
     val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    /** Flag em memória para animar o título `MANdroid` apenas uma vez por abertura do app. */
+    /** Flag em memória para animar o título `wMANdroid` apenas uma vez por abertura do app. */
     @Volatile
     var hasAnimatedHomeTitle: Boolean = false
 

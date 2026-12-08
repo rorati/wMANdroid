@@ -119,7 +119,7 @@ import com.webman.android.ui.components.AppSettingsButton
 import com.webman.android.ui.components.ConfirmActionDialog
 import com.webman.android.ui.components.ConsoleSelectorChip
 import com.webman.android.ui.components.LocalSnackbarHostState
-import com.webman.android.ui.components.MandroidLogoLoadingIndicator
+import com.webman.android.ui.components.WmandroidLogoLoadingIndicator
 import com.webman.android.ui.components.OfflineBanner
 import com.webman.android.ui.components.WebmanExpressiveDialog
 import com.webman.android.ui.i18n.AppLocale
@@ -562,7 +562,7 @@ fun FilesScreen(
                         if (loadingKey) {
                             item(key = "loading_files") {
                                 Box(modifier = Modifier.fillMaxWidth().padding(MdSpacing.lg), contentAlignment = Alignment.Center) {
-                                    MandroidLogoLoadingIndicator()
+                                    WmandroidLogoLoadingIndicator()
                                 }
                             }
                         } else if (!inDir) {

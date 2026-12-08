@@ -28,7 +28,7 @@ import com.webman.android.ui.theme.MdSpacing
 import com.webman.android.ui.theme.rememberReducedMotion
 
 /**
- * Canal global de snackbars do MANdroid exibidas sempre no topo da janela.
+ * Canal global de snackbars do wMANdroid exibidas sempre no topo da janela.
  */
 val LocalSnackbarHostState = staticCompositionLocalOf<SnackbarHostState> {
     error("LocalSnackbarHostState não fornecido na hierarquia Compose")
