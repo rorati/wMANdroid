@@ -1,1 +1,159 @@
-# mandroid
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-transparent-white.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/brand/logo-transparent-black.svg">
+    <img alt="MANdroid" src="docs/brand/logo-transparent-black.svg" width="260">
+  </picture>
+</p>
+
+<h1 align="center">MANdroid</h1>
+
+<p align="center">
+  Cliente Android nativo em <strong>Material 3 Expressive</strong> para controlar o plugin <strong>webMAN MOD</strong> pela rede local.
+</p>
+
+<p align="center">
+  🇧🇷 <strong>Português</strong> &nbsp;|&nbsp; <a href="README.en.md">🇺🇸 English</a>
+</p>
+
+<p align="center">
+  <img alt="Versão v0.2.0" src="https://img.shields.io/badge/release-v0.2.0-0070D1?style=flat-square">
+  <img alt="Android 8.0+ (API 26)" src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?style=flat-square">
+  <img alt="Kotlin 2.0.21" src="https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?style=flat-square">
+  <img alt="Material 3 Expressive" src="https://img.shields.io/badge/Material%203-Expressive-6750A4?style=flat-square">
+  <img alt="Licença GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square">
+</p>
+
+---
+
+## Visão geral
+
+O **MANdroid** (`com.webman.android`) é um aplicativo Android nativo em **Kotlin + Jetpack Compose** para monitorar e controlar consoles com **webMAN MOD** na rede local via HTTP.
+
+O cliente foi projetado respeitando as limitações do servidor HTTP embarcado no console (`MAX_WWW_THREADS = 8`):
+
+- Limite rígido de concorrência no cliente (`maxRequests = 4`, `maxRequestsPerHost = 2`) e encerramento explícito de socket em comandos.
+- Ativação de modo Admin sob demanda somente após resposta de bloqueio administrativo, evitando esgotar as tentativas de senha.
+- Carregamento sob demanda nas abas secundárias para manter a abertura e a tela inicial responsivas.
+- Cache em disco de `100 MB` para capas via Coil, reduzindo tráfego repetido na rede local.
+
+---
+
+## Principais recursos
+
+- **Início**
+  - Telemetria em tempo real de CPU e GPU (`RSX`) com indicação visual de temperatura.
+  - Controle da ventoinha nos modos `SYSCON`, `Dinâmico`, `Manual` e `Modo Clássico`.
+  - Exibição do conteúdo montado com opção de desmontar, além do atalho **Voltar ao último jogo**.
+  - Bloco **Jogos e aplicativos** com a pasta persistente **Meus Jogos** (acesso direto à Biblioteca) e títulos instalados no sistema.
+  - Ações rápidas personalizáveis e botões opcionais de energia (reiniciar / desligar) na barra superior.
+- **Biblioteca**
+  - Carregamento automático em cascata das listas do servidor e atualização manual.
+  - Busca por título ou Title ID, alternância entre grade e lista e filtros por categoria (`Todos`, `Console`, `Clássico 2`, `Clássico 1`, `Portátil`, `Vídeos`, `ROMs`).
+  - Ações de montar, montar e iniciar ou desmontar diretamente na ficha do item.
+- **Funções**
+  - Controle virtual (**VPAD**), captura ao vivo da tela do sistema, controle de exibição e ações rápidas de sistema.
+  - Painel **PS3MAPI** (LEDs, buzzer, plugins, syscalls e status).
+  - Ajuste de clock gráfico (**Overclock RSX**), **Gráfico térmico** e **Catálogo de atualizações** com verificação sequencial de disponibilidade no servidor.
+- **Gerenciador de Pacotes**
+  - Organização direta em 4 ações: **Conteúdo da rede**, **Instalar arquivos de pacote**, **Excluir arquivos de pacote** e **Baixar arquivo por URL no console**.
+  - Fluxo verificado para instalação e exclusão de arquivos `.pkg`, diferenciando estados reais (`Em andamento`, `Concluído`, `Não foi possível confirmar` e `Falhou`) sem falsos erros.
+- **Gerenciador de Arquivos e Transferências**
+  - Navegação de diretórios no console, editor de texto integrado e fila de transferências.
+- **Configurações do aplicativo e do webMAN MOD**
+  - Gerenciamento de múltiplos perfis de console na rede local.
+  - Tema claro/escuro/sistema, suporte a Cores Dinâmicas (Android 12+) e seletor de idioma integrado (**Seguir idioma do celular**, **Português (Brasil)** e **English (United States)**).
+  - Controle de exibição dos botões de energia na barra superior do Início.
+  - Serviço opcional de notificação contínua em segundo plano e **Alerta de superaquecimento no Android** (desligado por padrão), com acompanhamento do limite térmico dinâmico configurado no console.
+  - Formulário completo de configurações do **webMAN MOD** organizado em 10 seções com busca, filtros horizontais, validação de salvamento e confirmações para ações sensíveis.
+
+---
+
+## Requisitos
+
+- **Android 8.0 (API 26)** ou superior.
+- Console conectado à **mesma rede local (Wi-Fi/LAN)** com o plugin **webMAN MOD** ativo e acessível via HTTP (testado com `webMAN MOD 1.47.50`).
+
+---
+
+## Download e instalação
+
+Baixe o pacote pronto na página de lançamentos:
+
+👉 **[GitHub Releases — rorati/mandroid](https://github.com/rorati/mandroid/releases)**
+
+- Arquivo da versão atual: **`MANdroid-v0.2.0.apk`** (acompanhado de `SHA256SUMS.txt` para verificação de integridade).
+- Por ser distribuído fora de loja oficial, autorize a instalação de fontes desconhecidas no Android quando solicitado.
+- O APK desta versão utiliza a chave de assinatura padrão de desenvolvimento (`Android Debug`), mantendo compatibilidade direta de atualização sobre instalações anteriores da `v0.1.0`.
+
+---
+
+## Compilação e testes
+
+### Pré-requisitos de build
+
+- **JDK 17** ou **JDK 21** (target bytecode `17`)
+- **Android SDK 35** (`compileSdk = 35`, `targetSdk = 35`, `minSdk = 26`, `buildToolsVersion = "35.0.0"`)
+
+### Comandos
+
+Execute dentro do diretório do projeto Android:
+
+```bash
+# Rodar todos os testes unitários (87 testes)
+./gradlew testDebugUnitTest
+
+# Compilar o APK Debug
+./gradlew assembleDebug
+
+# Instalar no aparelho conectado via ADB
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+O APK compilado é gerado em `app/build/outputs/apk/debug/app-debug.apk`.
+
+---
+
+## Arquitetura e stack técnica
+
+- **Linguagem e UI:** Kotlin `2.0.21`, Jetpack Compose (BOM `2024.12.01`), Material 3 Expressive (`1.5.0-alpha18`) com `MaterialExpressiveTheme` e `MotionScheme.expressive()`.
+- **Navegação e ciclo de vida:** `navigation-compose` `2.8.5`, `lifecycle` `2.8.7`.
+- **Rede, HTML e imagens:** `OkHttp` `4.12.0`, `Jsoup` `1.18.3`, `Coil` `2.7.0`.
+- **Persistência e serialização:** `DataStore Preferences` `1.1.1`, `kotlinx-serialization-json` `1.7.3`, `kotlinx-coroutines` `1.9.0`.
+- **Injeção de dependências:** manual via `AppContainer`, mantendo tempo de inicialização reduzido e ausência de geradores KSP.
+- **Qualidade e testes:** suíte de **87 testes unitários** com `JUnit 4` e `MockWebServer`, cobrindo parsers binários/HTML, codificação de URL, compatibilidade de regex com ICU no Android, repositório e comportamento de ViewModels.
+- **Referência do protocolo:** consulte [docs/WEBMAN_PROTOCOL.md](docs/WEBMAN_PROTOCOL.md) para o mapa completo de rotas e serviços suportados.
+
+---
+
+## Identidade visual (`docs/brand/`)
+
+Os ativos vetoriais oficiais do projeto ficam em `docs/brand/` (derivados do kit monocromático **MANdroid Material 3**):
+
+| Arquivo | Uso |
+|---|---|
+| `logo-transparent-white.svg` / `logo-transparent-black.svg` | Marca completa sem fundo (temas escuro e claro) |
+| `logo-dark.svg` / `logo-light.svg` | Marca completa com fundo sólido `#000000` / `#FFFFFF` |
+| `symbol-dark.svg` / `symbol-light.svg` | Símbolo vetorial sem tipografia |
+| `adaptive-foreground.svg` / `adaptive-background.svg` / `adaptive-monochrome.svg` | Camadas `108×108` para ícone adaptativo no Android (`API 26+` e `API 33+`) |
+
+> Nota: a identidade visual foi adaptada para uso em interfaces Material 3 e não é um ícone oficial do Google.
+
+---
+
+## Permissões
+
+| Permissão | Finalidade |
+|---|---|
+| `INTERNET` | Comunicação HTTP na rede local com o servidor do **webMAN MOD** |
+| `ACCESS_NETWORK_STATE` / `ACCESS_WIFI_STATE` | Verificar conectividade de rede local antes e durante as requisições |
+| `POST_NOTIFICATIONS` | Exibir notificação persistente opcional e alertas térmicos no Android 13+ |
+| `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_DATA_SYNC` | Manter monitoramento contínuo opcional de status e temperatura em segundo plano |
+
+---
+
+## Licença e aviso
+
+Distribuído sob a licença **[GNU General Public License v3.0](LICENSE)**.
+
+O **MANdroid** é um projeto independente voltado ao controle do **webMAN MOD** em rede local e não possui afiliação, patrocínio ou endosso de fabricantes de hardware ou plataformas proprietárias.
