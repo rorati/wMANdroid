@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MANdroid</string>
+
+    <!-- Navegação -->
+    <string name="nav_home">Início</string>
+    <string name="nav_library">Biblioteca</string>
+    <string name="nav_functions">Funções</string>
+    <string name="nav_files">Arquivos</string>
+    <string name="nav_webman">webMAN</string>
+
+    <!-- Conexão -->
+    <string name="connect_title">Conectar ao console</string>
+    <string name="connect_subtitle">Informe o endereço IP do seu console com webMAN MOD</string>
+    <string name="connect_ip_label">Endereço IP do console</string>
+    <string name="connect_ip_placeholder">192.168.1.100</string>
+    <string name="connect_ip_hint">Encontre em Configurações › Configurações de Rede no console</string>
+    <string name="connect_name_label">Apelido</string>
+    <string name="connect_name_default">Meu console</string>
+    <string name="connect_advanced">Opções avançadas</string>
+    <string name="connect_port_label">Porta</string>
+    <string name="connect_password_label">Senha admin (opcional)</string>
+    <string name="connect_test">Testar e conectar</string>
+    <string name="connect_testing">Testando conexão…</string>
+    <string name="connect_success">Conectado!</string>
+    <string name="connect_error">Não foi possível encontrar o console. Verifique se ele está ligado, na mesma rede Wi-Fi, e se o IP está correto.</string>
+    <string name="retry">Tentar novamente</string>
+    <string name="reconnect">Reconectar</string>
+    <string name="status_online">Online</string>
+    <string name="status_offline">Offline</string>
+    <string name="status_connecting">Conectando…</string>
+    <string name="console_offline">Console offline</string>
+
+    <!-- Comum -->
+    <string name="cancel">Cancelar</string>
+    <string name="confirm">Confirmar</string>
+    <string name="refresh">Atualizar</string>
+    <string name="loading">Carregando…</string>
+</resources>

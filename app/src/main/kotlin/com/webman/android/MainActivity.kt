@@ -1,0 +1,67 @@
+package com.webman.android
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.webman.android.model.AppPreferences
+import com.webman.android.ui.i18n.AppLocale
+import com.webman.android.ui.navigation.WebmanNavGraph
+import com.webman.android.ui.theme.WebmanTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+
+class MainActivity : ComponentActivity() {
+
+    private val pendingOpenSection = MutableStateFlow<String?>(null)
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocale.wrapContext(newBase))
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        AppLocale.currentLanguage = AppLocale.readPersistedLanguage(this)
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        extractSectionIntent(intent)
+        val container = applicationContext.appContainer
+        setContent {
+            val prefs by container.consolePreferences.preferences
+                .collectAsStateWithLifecycle(initialValue = AppPreferences())
+            val requestedSection by pendingOpenSection.collectAsStateWithLifecycle()
+            WebmanTheme(
+                themeMode = prefs.themeMode,
+                dynamicColor = prefs.dynamicColor,
+            ) {
+                WebmanNavGraph(
+                    container = container,
+                    activity = this,
+                    requestedSection = requestedSection,
+                    onConsumeRequestedSection = { pendingOpenSection.value = null },
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractSectionIntent(intent)
+    }
+
+    private fun extractSectionIntent(intent: Intent?) {
+        val section = intent?.getStringExtra(EXTRA_OPEN_SECTION)
+        if (!section.isNullOrBlank()) {
+            pendingOpenSection.value = section
+            intent.removeExtra(EXTRA_OPEN_SECTION)
+        }
+    }
+
+    companion object {
+        const val EXTRA_OPEN_SECTION = "extra_open_section"
+        const val SECTION_TEMPERATURES = "temperatures"
+    }
+}
