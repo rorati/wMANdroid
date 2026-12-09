@@ -1,6 +1,8 @@
 package com.webman.android.di
 
+import android.app.Activity
 import android.content.Context
+import android.os.Looper
 import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
@@ -11,11 +13,14 @@ import com.webman.android.data.prefs.ConsolePreferences
 import com.webman.android.data.prefs.DataStoreConsolePreferences
 import com.webman.android.data.repository.HttpWebmanRepository
 import com.webman.android.data.repository.WebmanRepository
+import com.webman.android.data.session.AutoCloseDecision
+import com.webman.android.data.session.OfflineAutoCloseController
 import com.webman.android.data.transfer.TransferManager
 import com.webman.android.data.update.AppUpdateManager
 import com.webman.android.model.ConnectionState
 import com.webman.android.model.WebmanEdition
 import com.webman.android.model.connectionKey
+import com.webman.android.service.ConsoleMonitorService
 import com.webman.android.ui.i18n.AppLocale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +40,7 @@ import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.io.File
+import java.lang.ref.WeakReference
 import java.util.concurrent.TimeUnit
 
 /**
@@ -131,6 +137,13 @@ class AppContainer(context: Context) {
         hasTransfers || hasSession || hasOperation
     }.stateIn(applicationScope, SharingStarted.Eagerly, false)
 
+    val offlineAutoCloseController = OfflineAutoCloseController()
+    private val activityLock = Any()
+    private var attachedActivity: WeakReference<Activity>? = null
+    @Volatile
+    var isClosingFromOfflineTimeout: Boolean = false
+        private set
+
     init {
         applicationScope.launch {
             consolePreferences.preferences
@@ -183,6 +196,80 @@ class AppContainer(context: Context) {
                     }
                 }
             }
+        }
+        applicationScope.launch {
+            combine(
+                webmanRepository.activeProfile,
+                webmanRepository.connectionState,
+                hasActiveBackgroundWork,
+            ) { profile, state, hasWork ->
+                Triple(profile?.connectionKey(), state, hasWork)
+            }.collect { (key, state, hasWork) ->
+                handleAutoCloseDecision(
+                    offlineAutoCloseController.updateContext(key, state, hasWork),
+                )
+            }
+        }
+        applicationScope.launch {
+            while (true) {
+                delay(5_000L)
+                if (offlineAutoCloseController.isCountingDown) {
+                    evaluateOfflineAutoCloseNow()
+                }
+            }
+        }
+    }
+
+    fun attachActivity(activity: Activity) {
+        synchronized(activityLock) {
+            attachedActivity = WeakReference(activity)
+            isClosingFromOfflineTimeout = false
+        }
+    }
+
+    fun detachActivity(activity: Activity) {
+        synchronized(activityLock) {
+            if (attachedActivity?.get() === activity) {
+                attachedActivity = null
+            }
+        }
+    }
+
+    fun onFreshUiSessionStarted() {
+        isClosingFromOfflineTimeout = false
+        offlineAutoCloseController.resetForNewUiSession()
+        webmanRepository.resetOfflineStateForFreshLaunch()
+    }
+
+    fun evaluateOfflineAutoCloseNow() {
+        handleAutoCloseDecision(offlineAutoCloseController.evaluateNow())
+    }
+
+    fun closeAppFromOfflineTimeout() {
+        isClosingFromOfflineTimeout = true
+        offlineAutoCloseController.resetForNewUiSession()
+        ConsoleMonitorService.sync(appContext, shouldRun = false)
+        val activity = synchronized(activityLock) { attachedActivity?.get() }
+        if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
+            val finishBlock = {
+                if (!activity.isFinishing && !activity.isDestroyed) {
+                    runCatching { activity.finishAndRemoveTask() }
+                        .onFailure { runCatching { activity.finish() } }
+                }
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                finishBlock()
+            } else {
+                applicationScope.launch(Dispatchers.Main.immediate) { finishBlock() }
+            }
+        } else {
+            isClosingFromOfflineTimeout = false
+        }
+    }
+
+    internal fun handleAutoCloseDecision(decision: AutoCloseDecision) {
+        if (decision == AutoCloseDecision.CLOSE_APP) {
+            closeAppFromOfflineTimeout()
         }
     }
 

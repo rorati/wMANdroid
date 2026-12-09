@@ -116,6 +116,8 @@ class HttpWebmanRepository(
     private val ftpPortsByKey = ConcurrentHashMap<String, Int>()
     @Volatile
     private var cachedMetricsByKey: CachedMetrics? = null
+    @Volatile
+    private var lastStatusAttemptNano: Long? = null
 
     private data class CachedMetrics(
         val connectionKey: String,
@@ -136,6 +138,7 @@ class HttpWebmanRepository(
             cachedMetricsByKey = null
             lookupAttemptedFor = null
             failedAdminCredentials = null
+            lastStatusAttemptNano = null
         }
         _activeProfile.value = profile
         when {
@@ -153,26 +156,49 @@ class HttpWebmanRepository(
         }
     }
 
-    override suspend fun getStatus(profile: Ps3Profile, includeMetrics: Boolean): Result<SystemStatus> = resultOf {
-        val status = fetchEnrichedStatus(profile, WebmanEndpoints.STATUS)
-        if (includeMetrics) enrichStorageAndMemory(profile, status) else applyCachedMetrics(profile, status)
-    }.onSuccess { status ->
-        if (_activeProfile.value?.connectionKey() == profile.connectionKey()) {
-            _connectionState.value = ConnectionState.Online(status)
-        }
-    }.onFailure { error ->
-        if (_activeProfile.value?.connectionKey() == profile.connectionKey()) {
-            if (error is WebmanException.Busy && _connectionState.value is ConnectionState.Online) {
-                return@onFailure
+    override suspend fun getStatus(profile: Ps3Profile, includeMetrics: Boolean): Result<SystemStatus> {
+        lastStatusAttemptNano = System.nanoTime()
+        return resultOf {
+            val status = fetchEnrichedStatus(profile, WebmanEndpoints.STATUS)
+            if (includeMetrics) enrichStorageAndMemory(profile, status) else applyCachedMetrics(profile, status)
+        }.onSuccess { status ->
+            if (_activeProfile.value?.connectionKey() == profile.connectionKey()) {
+                _connectionState.value = ConnectionState.Online(status)
             }
-            _connectionState.value = ConnectionState.Offline(
-                error.message?.takeIf { it.isNotBlank() } ?: AppLocale.tr("Console offline", "Console offline"),
-            )
+        }.onFailure { error ->
+            if (_activeProfile.value?.connectionKey() == profile.connectionKey()) {
+                if (error is WebmanException.Busy && _connectionState.value is ConnectionState.Online) {
+                    return@onFailure
+                }
+                _connectionState.value = ConnectionState.Offline(
+                    error.message?.takeIf { it.isNotBlank() } ?: AppLocale.tr("Console offline", "Console offline"),
+                )
+            }
         }
     }
 
     override suspend fun getStatus(includeMetrics: Boolean): Result<SystemStatus> =
         withActive { getStatus(it, includeMetrics).getOrThrow() }
+
+    override suspend fun refreshStatusIfStale(profile: Ps3Profile, minIntervalMs: Long) {
+        val last = lastStatusAttemptNano
+        val elapsedMs = if (last == null) Long.MAX_VALUE else (System.nanoTime() - last) / 1_000_000L
+        if (elapsedMs >= minIntervalMs) {
+            getStatus(profile, includeMetrics = false)
+        }
+    }
+
+    override fun resetOfflineStateForFreshLaunch() {
+        val current = _activeProfile.value
+        if (current != null && _connectionState.value is ConnectionState.Offline) {
+            _connectionState.value = ConnectionState.Connecting
+            lastStatusAttemptNano = null
+            gamesCache = null
+            xmbGamesCache = null
+            _cachedGames.value = emptyList()
+            _cachedXmbGames.value = emptyList()
+        }
+    }
 
     // ---------------------------------------------------------------- fan
 
@@ -393,48 +419,58 @@ class HttpWebmanRepository(
         xmbGamesMutex.withLock {
             val cached = xmbGamesCache
             if (!forceRefresh && cached != null && cached.first == expectedKey) {
+                if (_activeProfile.value?.connectionKey() == expectedKey) {
+                    _cachedXmbGames.value = cached.second
+                }
                 return@withLock cached.second
             }
-            val html = withAdminRetry(p) { client.getText(p, "/dev_hdd0/game", slow = true) }
-            val entries = FileManagerParser.parseDirectory(html, "/dev_hdd0/game")
+            val html = fetchXmbDirHtmlWithRetry(p)
+            val entries = FileManagerParser.parseDirectory(html, INSTALLED_CONTENT_DIR)
                 .asSequence()
                 .filter { it.isDirectory && !it.name.startsWith(".") }
                 .sortedBy { it.name.lowercase(Locale.ROOT) }
                 .take(MAX_XMB_DIRS_TO_SCAN)
                 .toList()
             val items = mutableListOf<GameItem>()
+            val transientFailedDirs = mutableListOf<String>()
+            var lastPublishedCount = 0
             for (entry in entries) {
                 yield()
                 val dirName = entry.name.trim()
                 if (dirName.isEmpty()) continue
-                val sfoPath = WebmanUrlCodec.encodeRawPath("/dev_hdd0/game/$dirName/PARAM.SFO")
-                val sfoBytes = try {
-                    withAdminRetry(p) { client.getBytes(p, sfoPath) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: WebmanException) {
-                    if (isFatal(e)) throw e
-                    continue
-                } catch (_: Exception) {
-                    continue
+                val sfoPath = WebmanUrlCodec.encodeRawPath("$INSTALLED_CONTENT_DIR/$dirName/PARAM.SFO")
+                when (val fetchResult = fetchParamSfoWithRetry(p, sfoPath)) {
+                    is ParamSfoFetch.Found -> {
+                        buildXmbGameItem(dirName, fetchResult.bytes)?.let { item ->
+                            items += item
+                            if (items.size - lastPublishedCount >= 8 && _activeProfile.value?.connectionKey() == expectedKey) {
+                                lastPublishedCount = items.size
+                                _cachedXmbGames.value = items
+                                    .distinctBy { it.id }
+                                    .sortedBy { it.title.lowercase(Locale.ROOT) }
+                            }
+                        }
+                    }
+                    ParamSfoFetch.TransientFailure -> transientFailedDirs += dirName
+                    ParamSfoFetch.Missing -> Unit
                 }
-                val info = ParamSfoParser.parse(sfoBytes) ?: continue
-                if (!info.isLaunchable) continue
-                val resolvedId = info.titleId.ifBlank { dirName.uppercase(Locale.ROOT) }
-                items += GameItem(
-                    id = "xmb:${dirName.uppercase(Locale.ROOT)}",
-                    title = info.title,
-                    titleId = resolvedId,
-                    platform = GamePlatform.XMB,
-                    mountUrl = WebmanEndpoints.playTitleOrSearch(resolvedId),
-                    path = "/dev_hdd0/game/$dirName",
-                    iconPath = WebmanUrlCodec.encodeRawPath("/dev_hdd0/game/$dirName/ICON0.PNG"),
-                    isXmbInstalled = true,
-                )
             }
-            val sorted = items.sortedBy { it.title.lowercase(Locale.ROOT) }
+            var remainingTransientFailures = 0
+            if (transientFailedDirs.isNotEmpty()) {
+                delay(300L)
+                for (dirName in transientFailedDirs) {
+                    yield()
+                    val sfoPath = WebmanUrlCodec.encodeRawPath("$INSTALLED_CONTENT_DIR/$dirName/PARAM.SFO")
+                    when (val fetchResult = fetchParamSfoWithRetry(p, sfoPath, maxAttempts = 2)) {
+                        is ParamSfoFetch.Found -> buildXmbGameItem(dirName, fetchResult.bytes)?.let { items += it }
+                        ParamSfoFetch.TransientFailure -> remainingTransientFailures++
+                        ParamSfoFetch.Missing -> Unit
+                    }
+                }
+            }
+            val sorted = items.distinctBy { it.id }.sortedBy { it.title.lowercase(Locale.ROOT) }
             if (_activeProfile.value?.connectionKey() == expectedKey) {
-                xmbGamesCache = expectedKey to sorted
+                xmbGamesCache = if (remainingTransientFailures == 0) expectedKey to sorted else null
                 _cachedXmbGames.value = sorted
             }
             sorted
@@ -2261,6 +2297,90 @@ class HttpWebmanRepository(
         }
     }
 
+    private suspend fun fetchXmbDirHtmlWithRetry(profile: Ps3Profile): String {
+        var attempt = 0
+        while (true) {
+            attempt++
+            try {
+                return withAdminRetry(profile) {
+                    client.getText(profile, INSTALLED_CONTENT_DIR, slow = true, forceClose = true)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: WebmanException) {
+                if (isFatal(e) || !isTransientXmbError(e) || attempt >= 2) throw e
+            }
+            delay(200L)
+        }
+    }
+
+    private suspend fun fetchParamSfoWithRetry(
+        profile: Ps3Profile,
+        sfoPath: String,
+        maxAttempts: Int = 3,
+    ): ParamSfoFetch {
+        val delays = longArrayOf(150L, 350L)
+        for (attempt in 1..maxAttempts) {
+            try {
+                val bytes = withAdminRetry(profile) {
+                    client.getBytes(profile, sfoPath, forceClose = true)
+                }
+                if (isTransientParamSfoPayload(bytes)) {
+                    if (attempt < maxAttempts) {
+                        delay(delays.getOrElse(attempt - 1) { 350L })
+                        continue
+                    }
+                    return ParamSfoFetch.TransientFailure
+                }
+                return ParamSfoFetch.Found(bytes)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: WebmanException.NotFound) {
+                return ParamSfoFetch.Missing
+            } catch (e: WebmanException) {
+                if (isFatal(e)) throw e
+                if (!isTransientXmbError(e)) return ParamSfoFetch.Missing
+                if (attempt < maxAttempts) {
+                    delay(delays.getOrElse(attempt - 1) { 350L })
+                } else {
+                    return ParamSfoFetch.TransientFailure
+                }
+            } catch (_: Exception) {
+                return ParamSfoFetch.Missing
+            }
+        }
+        return ParamSfoFetch.TransientFailure
+    }
+
+    private fun buildXmbGameItem(dirName: String, sfoBytes: ByteArray): GameItem? {
+        val info = ParamSfoParser.parse(sfoBytes) ?: return null
+        if (!info.isLaunchable) return null
+        val resolvedId = info.titleId.ifBlank { dirName.uppercase(Locale.ROOT) }
+        return GameItem(
+            id = "xmb:${dirName.uppercase(Locale.ROOT)}",
+            title = info.title,
+            titleId = resolvedId,
+            platform = GamePlatform.XMB,
+            mountUrl = WebmanEndpoints.playTitleOrSearch(resolvedId),
+            path = "$INSTALLED_CONTENT_DIR/$dirName",
+            iconPath = WebmanUrlCodec.encodeRawPath("$INSTALLED_CONTENT_DIR/$dirName/ICON0.PNG"),
+            isXmbInstalled = true,
+        )
+    }
+
+    private fun isTransientXmbError(e: WebmanException): Boolean =
+        e is WebmanException.Network || e is WebmanException.Busy || e is WebmanException.Timeout
+
+    private fun isTransientParamSfoPayload(bytes: ByteArray): Boolean {
+        if (bytes.isEmpty()) return true
+        return bytes.size >= 7 &&
+            bytes[0] == 'H'.code.toByte() &&
+            bytes[1] == 'T'.code.toByte() &&
+            bytes[2] == 'T'.code.toByte() &&
+            bytes[3] == 'P'.code.toByte() &&
+            bytes[4] == '/'.code.toByte()
+    }
+
     private fun isFatal(e: WebmanException): Boolean =
         e is WebmanException.Offline || e is WebmanException.Forbidden || e is WebmanException.InvalidAddress
 
@@ -2360,7 +2480,7 @@ class HttpWebmanRepository(
 
     companion object {
         private const val DEFAULT_BDVD_ICON = "/dev_bdvd/PS3_GAME/ICON0.PNG"
-        private const val MAX_XMB_DIRS_TO_SCAN = 150
+        private const val MAX_XMB_DIRS_TO_SCAN = 400
         private const val INSTALLED_CONTENT_DIR = "/dev_hdd0/game"
         private val DELETE_ERROR_PREFIX = Regex("""^(?:delete|excluir)\s+(?:error|erro|failed)\b""", RegexOption.IGNORE_CASE)
         private val LEADING_COMMAND_FAILURE = Regex(
@@ -2376,4 +2496,10 @@ class HttpWebmanRepository(
         internal val allPatterns: List<Regex>
             get() = listOf(DELETE_ERROR_PREFIX, LEADING_COMMAND_FAILURE, INSTALL_TARGET_LINE, INSTALL_TARGET_PATH)
     }
+}
+
+private sealed interface ParamSfoFetch {
+    data class Found(val bytes: ByteArray) : ParamSfoFetch
+    data object Missing : ParamSfoFetch
+    data object TransientFailure : ParamSfoFetch
 }

@@ -1222,16 +1222,21 @@ private fun DeviceKeyValueRow(
     trailingContent: (@Composable () -> Unit)? = null,
 ) {
     val fontScale = LocalDensity.current.fontScale
+    val displayValue = if (value.contains('\n')) {
+        value.trim()
+    } else {
+        value.trim().split(' ', '\t').filter { it.isNotEmpty() }.joinToString(" ")
+    }
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = horizontalPadding, vertical = MdSpacing.sm),
     ) {
-        val stackVertically = value.contains('\n') ||
-            value.length > 20 ||
-            maxWidth < 330.dp ||
-            fontScale >= 1.2f ||
-            (label.length + value.length > 34)
+        val availableWidth = maxWidth
+        val stackVertically = displayValue.contains('\n') ||
+            availableWidth < 260.dp ||
+            fontScale >= 1.45f ||
+            (displayValue.length > 42 && trailingContent == null)
         if (stackVertically) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -1239,7 +1244,7 @@ private fun DeviceKeyValueRow(
             ) {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Row(
@@ -1248,8 +1253,8 @@ private fun DeviceKeyValueRow(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = value,
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = displayValue,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
@@ -1262,27 +1267,29 @@ private fun DeviceKeyValueRow(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(MdSpacing.md),
+                horizontalArrangement = Arrangement.spacedBy(MdSpacing.sm),
             ) {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 Row(
+                    modifier = Modifier.widthIn(max = availableWidth * 0.62f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(MdSpacing.xs),
                 ) {
                     Text(
-                        text = value,
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = displayValue,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.End,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = if (trailingContent != null) Modifier.weight(1f, fill = false) else Modifier,
                     )
                     if (trailingContent != null) {
                         trailingContent()

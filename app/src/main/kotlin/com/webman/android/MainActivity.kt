@@ -29,6 +29,10 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         extractNotificationIntent(intent)
         val container = applicationContext.appContainer
+        container.attachActivity(this)
+        if (savedInstanceState == null) {
+            container.onFreshUiSessionStarted()
+        }
         setContent {
             val prefs by container.consolePreferences.preferences
                 .collectAsStateWithLifecycle(initialValue = AppPreferences())
@@ -48,6 +52,16 @@ class MainActivity : FragmentActivity() {
                 )
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        applicationContext.appContainer.evaluateOfflineAutoCloseNow()
+    }
+
+    override fun onDestroy() {
+        applicationContext.appContainer.detachActivity(this)
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {

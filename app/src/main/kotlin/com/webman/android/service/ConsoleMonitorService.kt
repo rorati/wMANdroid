@@ -266,6 +266,7 @@ class ConsoleMonitorService : Service() {
                     repo.setActiveProfile(active)
                 }
                 repo.getStatus(active, includeMetrics = false)
+                container.evaluateOfflineAutoCloseNow()
             }
         }
     }

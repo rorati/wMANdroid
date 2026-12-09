@@ -94,21 +94,34 @@ class WebmanClient(
         .build()
 
     /** GET e retorna o corpo como texto UTF-8. Lança [WebmanException]. */
-    suspend fun getText(profile: Ps3Profile, path: String, slow: Boolean = false): String =
-        String(getBytes(profile, path, slow), Charsets.UTF_8)
+    suspend fun getText(
+        profile: Ps3Profile,
+        path: String,
+        slow: Boolean = false,
+        forceClose: Boolean = false,
+    ): String = String(getBytes(profile, path, slow, forceClose), Charsets.UTF_8)
 
     /** Executa uma solicitação de pacote sem reenvio automático pelo cliente HTTP. */
     internal suspend fun getPackageCommandText(profile: Ps3Profile, path: String): String =
         String(getBytes(profile, path, packageCommandClient), Charsets.UTF_8)
 
     /** GET e retorna o corpo bruto (ex.: `slist.bin`). Lança [WebmanException]. */
-    suspend fun getBytes(profile: Ps3Profile, path: String, slow: Boolean = false): ByteArray =
-        getBytes(profile, path, if (slow) slowClient else client)
+    suspend fun getBytes(
+        profile: Ps3Profile,
+        path: String,
+        slow: Boolean = false,
+        forceClose: Boolean = false,
+    ): ByteArray = getBytes(profile, path, if (slow) slowClient else client, forceClose)
 
-    private suspend fun getBytes(profile: Ps3Profile, path: String, http: OkHttpClient): ByteArray {
+    private suspend fun getBytes(
+        profile: Ps3Profile,
+        path: String,
+        http: OkHttpClient,
+        forceClose: Boolean = false,
+    ): ByteArray {
         val url = buildUrl(profile, path)
         val builder = Request.Builder().url(url).get()
-        if (isCommand(path)) builder.header("Connection", "close")
+        if (forceClose || isCommand(path)) builder.header("Connection", "close")
         val request = builder.build()
         try {
             val response = http.newCall(request).executeCancellable()

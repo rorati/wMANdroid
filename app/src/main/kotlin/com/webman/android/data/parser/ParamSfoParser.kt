@@ -19,7 +19,7 @@ data class ParamSfoInfo(
  */
 object ParamSfoParser {
 
-    private val NON_LAUNCHABLE_CATEGORIES = setOf("GD", "AT", "WT", "SD", "SF", "TR", "AM", "AV")
+    private val NON_LAUNCHABLE_CATEGORIES = setOf("GD", "SD", "SF", "TR")
 
     fun parse(bytes: ByteArray): ParamSfoInfo? {
         if (bytes.size < 20) return null

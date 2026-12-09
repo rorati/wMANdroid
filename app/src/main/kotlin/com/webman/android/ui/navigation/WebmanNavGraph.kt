@@ -56,7 +56,6 @@ import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -74,9 +73,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -85,6 +84,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.webman.android.MainActivity
 import com.webman.android.R
+import com.webman.android.data.session.AutoCloseDecision
 import com.webman.android.di.AppContainer
 import com.webman.android.model.AppPreferences
 import com.webman.android.model.ConnectionState
@@ -165,7 +165,6 @@ private const val ROUTE_FILES_TEXT_EDITOR = "files/text_editor"
 private const val ROUTE_APP_SETTINGS = "settings/app"
 private const val ROUTE_CUSTOMIZE_DASHBOARD = "settings/customize_dashboard"
 private const val ROUTE_ABOUT = "settings/about"
-private const val OFFLINE_AUTO_CLOSE_TIMEOUT_MS = 180_000L
 
 private sealed interface ConnectTarget {
     data object New : ConnectTarget
@@ -217,12 +216,14 @@ fun WebmanNavGraph(
         activeConsole?.id,
         current.onboardingCompleted,
     ) {
-        ConsoleMonitorService.sync(
-            context = context,
-            shouldRun = (current.backgroundNotificationEnabled || current.overheatNotificationEnabled) &&
-                activeConsole != null &&
-                (current.onboardingCompleted || current.consoles.isNotEmpty()),
-        )
+        if (!container.isClosingFromOfflineTimeout && !activity.isFinishing && !activity.isDestroyed) {
+            ConsoleMonitorService.sync(
+                context = context,
+                shouldRun = (current.backgroundNotificationEnabled || current.overheatNotificationEnabled) &&
+                    activeConsole != null &&
+                    (current.onboardingCompleted || current.consoles.isNotEmpty()),
+            )
+        }
     }
 
     var connectTargetKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -253,44 +254,23 @@ fun WebmanNavGraph(
     // Cold-launch splash flag (once per process)
     var showSplash by rememberSaveable { mutableStateOf(!container.hasPlayedOpeningAnimation) }
 
-    // Monitoramento de primeiro plano + estado offline para fechamento automático após 3 min
+    // Sincronização de supressão e heartbeat global de conexão em qualquer tela
     val lifecycleOwner = LocalLifecycleOwner.current
-    var isInForeground by remember {
-        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
-    }
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_START -> isInForeground = true
-                Lifecycle.Event.ON_STOP -> isInForeground = false
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
+    val showOfflineWorkWarningDialog by container.offlineAutoCloseController.pendingWorkWarning.collectAsStateWithLifecycle()
 
-    val repoConnectionState by container.webmanRepository.connectionState.collectAsStateWithLifecycle()
-    val isOfflineNow = repoConnectionState is ConnectionState.Offline || repoConnectionState is ConnectionState.Disconnected
-    var showOfflineWorkWarningDialog by remember { mutableStateOf(false) }
-    var offlineTimerResetNonce by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(repoConnectionState) {
-        if (repoConnectionState is ConnectionState.Online) {
-            showOfflineWorkWarningDialog = false
+    LaunchedEffect(showOnboarding, isConnectOpen) {
+        if (container.offlineAutoCloseController.setSuppressed(showOnboarding || isConnectOpen) == AutoCloseDecision.CLOSE_APP) {
+            container.closeAppFromOfflineTimeout()
         }
     }
 
-    LaunchedEffect(isInForeground, showOnboarding, activeConsole?.id, isOfflineNow, offlineTimerResetNonce) {
-        if (isInForeground && !showOnboarding && activeConsole != null && isOfflineNow) {
-            delay(OFFLINE_AUTO_CLOSE_TIMEOUT_MS)
-            val latest = container.webmanRepository.connectionState.value
-            if (latest is ConnectionState.Offline || latest is ConnectionState.Disconnected) {
-                if (container.hasActiveBackgroundWork.value) {
-                    showOfflineWorkWarningDialog = true
-                } else {
-                    activity.finish()
-                }
+    LaunchedEffect(lifecycleOwner, activeConsole?.id, showOnboarding, isConnectOpen) {
+        val console = activeConsole ?: return@LaunchedEffect
+        if (showOnboarding || isConnectOpen) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(15_000L)
+                container.webmanRepository.refreshStatusIfStale(console, minIntervalMs = 10_000L)
             }
         }
     }
@@ -531,12 +511,10 @@ fun WebmanNavGraph(
                     icon = Icons.Rounded.WifiOff,
                     isDestructive = true,
                     onConfirm = {
-                        showOfflineWorkWarningDialog = false
-                        activity.finish()
+                        container.closeAppFromOfflineTimeout()
                     },
                     onDismiss = {
-                        showOfflineWorkWarningDialog = false
-                        offlineTimerResetNonce++
+                        container.offlineAutoCloseController.postponeAfterWorkWarning()
                     },
                 )
             }

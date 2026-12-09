@@ -54,6 +54,8 @@ interface WebmanRepository {
     suspend fun ping(profile: Ps3Profile): Result<Unit>
     suspend fun getStatus(profile: Ps3Profile, includeMetrics: Boolean = false): Result<SystemStatus>
     suspend fun getStatus(includeMetrics: Boolean = false): Result<SystemStatus>
+    suspend fun refreshStatusIfStale(profile: Ps3Profile, minIntervalMs: Long = 10_000L) {}
+    fun resetOfflineStateForFreshLaunch() {}
 
     // --- Fan ---
     suspend fun setFanMode(mode: FanMode): Result<SystemStatus>

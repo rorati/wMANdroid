@@ -27,6 +27,7 @@ import org.junit.Before
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class HttpWebmanRepositoryTest {
 
@@ -557,5 +558,103 @@ class HttpWebmanRepositoryTest {
 
         handler = { ok("plain text not html").addHeader("Content-Type", "text/plain") }
         assertEquals(false, repo().isWebmanHelpAvailable().getOrNull())
+    }
+
+    @Test
+    fun getXmbGamesSendsConnectionCloseRetriesTransientFailuresAndAvoidsPoisoningCache() = runBlocking {
+        fun u16(v: Int) = byteArrayOf((v and 0xFF).toByte(), ((v ushr 8) and 0xFF).toByte())
+        fun u32(v: Int) = byteArrayOf(
+            (v and 0xFF).toByte(),
+            ((v ushr 8) and 0xFF).toByte(),
+            ((v ushr 16) and 0xFF).toByte(),
+            ((v ushr 24) and 0xFF).toByte(),
+        )
+        fun sfo(title: String, titleId: String, category: String, bootable: Int = 1): ByteArray {
+            val entries = listOf(
+                Triple("BOOTABLE", 0x0404, u32(bootable)),
+                Triple("CATEGORY", 0x0204, (category + "\u0000").toByteArray(Charsets.UTF_8)),
+                Triple("TITLE", 0x0204, (title + "\u0000").toByteArray(Charsets.UTF_8)),
+                Triple("TITLE_ID", 0x0204, (titleId + "\u0000").toByteArray(Charsets.UTF_8)),
+            )
+            val keyTableBuf = java.io.ByteArrayOutputStream()
+            val dataTableBuf = java.io.ByteArrayOutputStream()
+            val indexBuf = java.io.ByteArrayOutputStream()
+            for ((k, fmt, data) in entries) {
+                val keyRel = keyTableBuf.size()
+                val dataRel = dataTableBuf.size()
+                keyTableBuf.write((k + "\u0000").toByteArray(Charsets.US_ASCII))
+                dataTableBuf.write(data)
+                indexBuf.write(u16(keyRel))
+                indexBuf.write(u16(fmt))
+                indexBuf.write(u32(data.size))
+                indexBuf.write(u32(data.size))
+                indexBuf.write(u32(dataRel))
+            }
+            val keyOffset = 0x14 + entries.size * 0x10
+            val dataOffset = keyOffset + keyTableBuf.size()
+            val out = java.io.ByteArrayOutputStream()
+            out.write(byteArrayOf(0x00, 'P'.code.toByte(), 'S'.code.toByte(), 'F'.code.toByte()))
+            out.write(byteArrayOf(0x01, 0x01, 0x00, 0x00))
+            out.write(u32(keyOffset))
+            out.write(u32(dataOffset))
+            out.write(u32(entries.size))
+            out.write(indexBuf.toByteArray())
+            out.write(keyTableBuf.toByteArray())
+            out.write(dataTableBuf.toByteArray())
+            return out.toByteArray()
+        }
+
+        val gameDirHtml = """
+            <html><base href="/dev_hdd0/game/"><table id="files">
+              <tr><td><a class="d" href="/dev_hdd0/game/APPAV0001">APPAV0001</a></td><td>&lt;dir&gt;</td></tr>
+              <tr><td><a class="d" href="/dev_hdd0/game/BUSY00001">BUSY00001</a></td><td>&lt;dir&gt;</td></tr>
+              <tr><td><a class="d" href="/dev_hdd0/game/DROP00001">DROP00001</a></td><td>&lt;dir&gt;</td></tr>
+              <tr><td><a class="d" href="/dev_hdd0/game/GD0000001">GD0000001</a></td><td>&lt;dir&gt;</td></tr>
+              <tr><td><a class="d" href="/dev_hdd0/game/TEMPFAIL1">TEMPFAIL1</a></td><td>&lt;dir&gt;</td></tr>
+            </table></html>
+        """.trimIndent()
+
+        val busyAttempts = AtomicInteger(0)
+        val dropAttempts = AtomicInteger(0)
+        val tempFailAttempts = AtomicInteger(0)
+
+        handler = { req ->
+            when (req.path) {
+                "/dev_hdd0/game" -> ok(gameDirHtml)
+                "/dev_hdd0/game/APPAV0001/PARAM.SFO" -> MockResponse().setBody(Buffer().write(sfo("YouTube App", "APPAV0001", "AV")))
+                "/dev_hdd0/game/BUSY00001/PARAM.SFO" -> if (busyAttempts.incrementAndGet() == 1) {
+                    MockResponse().setResponseCode(503)
+                } else {
+                    MockResponse().setBody(Buffer().write(sfo("Watch Dogs", "BUSY00001", "HG")))
+                }
+                "/dev_hdd0/game/DROP00001/PARAM.SFO" -> if (dropAttempts.incrementAndGet() == 1) {
+                    MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+                } else {
+                    MockResponse().setBody(Buffer().write(sfo("Apollo Save Tool", "DROP00001", "HG")))
+                }
+                "/dev_hdd0/game/GD0000001/PARAM.SFO" -> MockResponse().setBody(Buffer().write(sfo("Game Data Only", "GD0000001", "GD")))
+                "/dev_hdd0/game/TEMPFAIL1/PARAM.SFO" -> if (tempFailAttempts.incrementAndGet() <= 5) {
+                    MockResponse().setResponseCode(503)
+                } else {
+                    MockResponse().setBody(Buffer().write(sfo("Recovered Late App", "TEMPFAIL1", "HG")))
+                }
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+
+        val r = repo()
+        // 1ª chamada: TEMPFAIL1 esgota retries, demais recuperam de 503 e DISCONNECT_AT_END e AV entra na lista
+        val firstRun = r.getXmbGames(forceRefresh = false).getOrThrow()
+        assertEquals(listOf("Apollo Save Tool", "Watch Dogs", "YouTube App"), firstRun.map { it.title })
+        assertTrue(requests.filter { it.path?.startsWith("/dev_hdd0/game") == true }.all {
+            it.getHeader("Connection").equals("close", ignoreCase = true)
+        })
+
+        // Como TEMPFAIL1 teve falha transitória persistente, o cache parcial não deve ter sido travado
+        val secondRun = r.getXmbGames(forceRefresh = false).getOrThrow()
+        assertEquals(
+            listOf("Apollo Save Tool", "Recovered Late App", "Watch Dogs", "YouTube App"),
+            secondRun.map { it.title },
+        )
     }
 }

@@ -16,6 +16,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,17 +35,29 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Router
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -54,9 +68,11 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -64,9 +80,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TonalToggleButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,6 +98,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -100,6 +119,7 @@ import com.webman.android.ui.components.LocalSnackbarHostState
 import com.webman.android.ui.components.WebmanExpressiveDialog
 import com.webman.android.ui.i18n.AppLocale
 import com.webman.android.ui.i18n.localizedOptionLabel
+import com.webman.android.ui.theme.ExpressiveIconContainer
 import com.webman.android.ui.theme.MdSpacing
 import com.webman.android.ui.theme.expressivePressScale
 import com.webman.android.ui.theme.rememberReducedMotion
@@ -929,7 +949,52 @@ private fun ClickableSettingCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private data class FormattedNoteLine(
+    val text: String,
+    val isHeading: Boolean,
+    val isBullet: Boolean,
+)
+
+private fun parseReleaseNotesLines(raw: String): List<FormattedNoteLine> {
+    if (raw.isBlank()) return emptyList()
+    val result = mutableListOf<FormattedNoteLine>()
+    for (rawLine in raw.lineSequence()) {
+        val trimmed = rawLine.trim()
+        if (trimmed.isEmpty()) continue
+        if (trimmed.all { it == '-' || it == '=' || it == '*' } && trimmed.length >= 3) continue
+        val isHeading = trimmed.startsWith('#')
+        val withoutHeading = if (isHeading) {
+            trimmed.dropWhile { it == '#' }.trimStart()
+        } else {
+            trimmed
+        }
+        val isBullet = !isHeading && (
+            withoutHeading.startsWith("- ") ||
+                withoutHeading.startsWith("* ") ||
+                withoutHeading.startsWith("• ")
+            )
+        val withoutBullet = if (isBullet) {
+            withoutHeading.drop(2).trimStart()
+        } else {
+            withoutHeading
+        }
+        val cleanText = withoutBullet
+            .replace("**", "")
+            .replace("__", "")
+            .replace("`", "")
+            .trim()
+        if (cleanText.isNotEmpty()) {
+            result += FormattedNoteLine(
+                text = cleanText,
+                isHeading = isHeading,
+                isBullet = isBullet,
+            )
+        }
+    }
+    return result
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun AppUpdatesCard(
     viewModel: AppSettingsViewModel,
@@ -947,16 +1012,73 @@ private fun AppUpdatesCard(
         is AppUpdateStatus.ReadyToInstall -> current.info
         else -> null
     }
-    val latestVersion = when (val current = status) {
-        is AppUpdateStatus.UpToDate -> current.latestVersion
-        is AppUpdateStatus.NoCompatibleApk -> current.latestVersion
-        else -> release?.latestVersion
-    }
     val checkEnabled = when (status) {
         AppUpdateStatus.Checking, is AppUpdateStatus.Downloading, is AppUpdateStatus.Verifying -> false
         else -> true
     }
-    val dateFormat = DateFormat.getDateInstance(DateFormat.MEDIUM, AppLocale.resolveLocale())
+    val isActivelyDownloadingOrVerifying = status is AppUpdateStatus.Downloading || status is AppUpdateStatus.Verifying
+    val dateFormat = remember(AppLocale.currentLanguage) {
+        DateFormat.getDateInstance(DateFormat.MEDIUM, AppLocale.resolveLocale())
+    }
+
+    val statusPill: Triple<String, Color, Color>? = when (val current = status) {
+        AppUpdateStatus.Idle -> null
+        AppUpdateStatus.Checking -> Triple(
+            AppLocale.tr("Verificando", "Checking"),
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+        is AppUpdateStatus.UpToDate -> Triple(
+            AppLocale.tr("Atualizado", "Up to date"),
+            MaterialTheme.colorScheme.primaryContainer,
+            MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+        is AppUpdateStatus.UpdateAvailable -> Triple(
+            "v${current.latestVersion}",
+            MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer,
+        )
+        is AppUpdateStatus.Downloading -> {
+            val pct = current.progress
+                .takeIf { current.totalBytes > 0 && it.isFinite() }
+                ?.coerceIn(0f, 1f)
+                ?.let { "${(it * 100).roundToInt()}%" }
+                ?: AppLocale.tr("Baixando", "Downloading")
+            Triple(
+                pct,
+                MaterialTheme.colorScheme.primaryContainer,
+                MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+        }
+        is AppUpdateStatus.Verifying -> Triple(
+            AppLocale.tr("Verificando", "Verifying"),
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+        is AppUpdateStatus.ReadyToInstall -> if (current.sha256Verified == false) {
+            Triple(
+                AppLocale.tr("Erro", "Error"),
+                MaterialTheme.colorScheme.errorContainer,
+                MaterialTheme.colorScheme.onErrorContainer,
+            )
+        } else {
+            Triple(
+                AppLocale.tr("Pronto", "Ready"),
+                MaterialTheme.colorScheme.primaryContainer,
+                MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+        }
+        is AppUpdateStatus.NoCompatibleApk -> Triple(
+            "GitHub",
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+        is AppUpdateStatus.Error -> Triple(
+            if (current.isOffline) AppLocale.tr("Offline", "Offline") else AppLocale.tr("Erro", "Error"),
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer,
+        )
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -964,165 +1086,646 @@ private fun AppUpdatesCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
         Column(
-            modifier = Modifier.padding(MdSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(MdSpacing.sm),
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize()
+                .padding(MdSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(MdSpacing.md),
         ) {
-            Text(
-                AppLocale.tr("Atualizações do aplicativo", "App updates"),
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Text(AppLocale.tr("Versão atual: ${BuildConfig.VERSION_NAME}", "Current version: ${BuildConfig.VERSION_NAME}"))
-            latestVersion?.let {
-                Text(AppLocale.tr("Versão mais recente: $it", "Latest version: $it"))
-            }
-            release?.let { info ->
-                val publishedDate = info.publishedAt?.let { publishedAt ->
-                    runCatching { dateFormat.format(Date.from(Instant.parse(publishedAt))) }.getOrNull()
-                }
-                publishedDate?.let { Text(AppLocale.tr("Publicada em $it", "Published on $it")) }
-                val notes = info.releaseNotes
-                if (notes.isNotBlank()) {
-                    val safeNotes = remember(notes, AppLocale.currentLanguage) {
-                        SetupFormParser.sanitizeServerText(notes, localized = true)
-                    }
-                    Text(AppLocale.tr("Notas da atualização", "Release notes"), style = MaterialTheme.typography.titleSmall)
-                    Text(safeNotes, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-
+            // Cabeçalho Material 3 Expressive com ícone orgânico e pílula de estado
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(MaterialTheme.shapes.small)
-                    .toggleable(
-                        value = autoCheckEnabled,
-                        role = Role.Switch,
-                        onValueChange = viewModel::setAutoCheckAppUpdates,
-                    ),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(MdSpacing.sm),
             ) {
-                Text(
-                    AppLocale.tr("Verificar atualizações automaticamente", "Check for updates automatically"),
-                    modifier = Modifier.weight(1f),
+                ExpressiveIconContainer(
+                    icon = Icons.Rounded.SystemUpdate,
+                    shape = MaterialShapes.Clover4Leaf.toShape(),
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
-                Switch(checked = autoCheckEnabled, onCheckedChange = null)
-            }
-            OutlinedButton(
-                onClick = viewModel::checkForUpdatesNow,
-                enabled = checkEnabled,
-                shapes = ButtonDefaults.shapes(),
-            ) {
-                Text(AppLocale.tr("Verificar atualizações", "Check for updates"))
-            }
-
-            when (val current = status) {
-                AppUpdateStatus.Idle -> Unit
-                AppUpdateStatus.Checking -> {
-                    Text(AppLocale.tr("Verificando atualizações…", "Checking for updates…"))
-                    LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = AppLocale.tr("Atualizações do aplicativo", "App updates"),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = AppLocale.tr(
+                            "Versão instalada: v${BuildConfig.VERSION_NAME}",
+                            "Installed version: v${BuildConfig.VERSION_NAME}",
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                is AppUpdateStatus.UpToDate -> {
-                    Text(AppLocale.tr("O aplicativo está atualizado.", "The app is up to date."))
-                    val checkedAt = dateFormat.format(Date(current.checkedAtMs))
-                    Text(AppLocale.tr("Última verificação em $checkedAt", "Last checked on $checkedAt"))
-                }
-                is AppUpdateStatus.UpdateAvailable -> {
-                    FilledTonalButton(onClick = viewModel::downloadAvailableUpdate, shapes = ButtonDefaults.shapes()) {
-                        Text(AppLocale.tr("Baixar atualização", "Download update"))
+                statusPill?.let { (pillText, containerColor, contentColor) ->
+                    Surface(
+                        shape = CircleShape,
+                        color = containerColor,
+                        contentColor = contentColor,
+                    ) {
+                        Text(
+                            text = pillText,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = MdSpacing.sm, vertical = MdSpacing.xs),
+                        )
                     }
                 }
+            }
+
+            // Metadados e notas da nova versão (quando disponível)
+            release?.let { info ->
+                val publishedDate = remember(info.publishedAt, AppLocale.currentLanguage) {
+                    info.publishedAt?.let { rawDate ->
+                        runCatching { dateFormat.format(Date.from(Instant.parse(rawDate))) }.getOrNull()
+                    }
+                }
+                val formattedSize = remember(info.apkSizeBytes) {
+                    info.apkSizeBytes.takeIf { it > 0L }?.let { SystemMetrics.formatStorageBytes(it) }
+                }
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(MdSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(MdSpacing.xs),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ) {
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME} → v${info.latestVersion}",
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = MdSpacing.sm, vertical = 4.dp),
+                        )
+                    }
+                    publishedDate?.let { date ->
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ) {
+                            Text(
+                                text = AppLocale.tr("Publicada em $date", "Published $date"),
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = MdSpacing.sm, vertical = 4.dp),
+                            )
+                        }
+                    }
+                    formattedSize?.let { sizeText ->
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ) {
+                            Text(
+                                text = sizeText,
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = MdSpacing.sm, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+
+                val rawNotes = info.releaseNotes
+                if (rawNotes.isNotBlank()) {
+                    val noteLines = remember(rawNotes, AppLocale.currentLanguage) {
+                        val sanitized = SetupFormParser.sanitizeServerText(rawNotes, localized = true)
+                        parseReleaseNotesLines(sanitized)
+                    }
+                    if (noteLines.isNotEmpty()) {
+                        var notesExpanded by remember(info.latestVersion) { mutableStateOf(false) }
+                        val visibleLines = if (notesExpanded || noteLines.size <= 6) noteLines else noteLines.take(6)
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(MdSpacing.sm),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = AppLocale.tr("Notas da versão", "Release notes"),
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                visibleLines.forEachIndexed { index, line ->
+                                    if (line.isHeading) {
+                                        Text(
+                                            text = line.text,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(top = if (index > 0) 4.dp else 0.dp),
+                                        )
+                                    } else if (line.isBullet) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(MdSpacing.xs),
+                                        ) {
+                                            Text(
+                                                text = "•",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                            Text(
+                                                text = line.text,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = line.text,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                if (noteLines.size > 6) {
+                                    TextButton(
+                                        onClick = { notesExpanded = !notesExpanded },
+                                        shapes = ButtonDefaults.shapes(),
+                                        modifier = Modifier.align(Alignment.End),
+                                    ) {
+                                        Text(
+                                            text = if (notesExpanded) {
+                                                AppLocale.tr("Mostrar menos", "Show less")
+                                            } else {
+                                                AppLocale.tr("Ver notas completas", "Show full notes")
+                                            },
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Icon(
+                                            imageVector = if (notesExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bloco tonal com estado e ações da atualização
+            when (val current = status) {
+                AppUpdateStatus.Idle -> Unit
+
+                AppUpdateStatus.Checking -> {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(MdSpacing.sm),
+                            verticalArrangement = Arrangement.spacedBy(MdSpacing.sm),
+                        ) {
+                            Text(
+                                text = AppLocale.tr(
+                                    "Consultando lançamentos oficiais no GitHub…",
+                                    "Checking official GitHub releases…",
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+
+                is AppUpdateStatus.UpToDate -> {
+                    val checkedAt = dateFormat.format(Date(current.checkedAtMs))
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(MdSpacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(MdSpacing.sm),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = AppLocale.tr("O aplicativo está atualizado.", "The app is up to date."),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Text(
+                                    text = AppLocale.tr("Última verificação em $checkedAt", "Last checked on $checkedAt"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                is AppUpdateStatus.UpdateAvailable -> {
+                    Button(
+                        onClick = viewModel::downloadAvailableUpdate,
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = MdSpacing.minTouchTarget),
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(MdSpacing.xs))
+                        Text(
+                            text = AppLocale.tr(
+                                "Baixar atualização v${current.latestVersion}",
+                                "Download update v${current.latestVersion}",
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
                 is AppUpdateStatus.Downloading -> {
                     val progress = current.progress
                         .takeIf { current.totalBytes > 0 && it.isFinite() }
                         ?.coerceIn(0f, 1f)
                     val bytesDownloaded = SystemMetrics.formatStorageBytes(current.bytesDownloaded)
-                    Text(
-                        if (progress == null) AppLocale.tr("$bytesDownloaded baixados", "$bytesDownloaded downloaded")
-                        else AppLocale.tr("Baixando… ${(progress * 100).roundToInt()}%", "Downloading… ${(progress * 100).roundToInt()}%"),
-                    )
-                    if (progress == null) {
-                        LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    } else {
-                        LinearWavyProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                    }
-                    OutlinedButton(onClick = viewModel::cancelUpdateDownload, shapes = ButtonDefaults.shapes()) {
-                        Text(AppLocale.tr("Cancelar", "Cancel"))
+                    val totalSize = current.totalBytes.takeIf { it > 0L }?.let { SystemMetrics.formatStorageBytes(it) }
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(MdSpacing.sm),
+                            verticalArrangement = Arrangement.spacedBy(MdSpacing.sm),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = if (progress == null) {
+                                        AppLocale.tr("Baixando atualização…", "Downloading update…")
+                                    } else {
+                                        AppLocale.tr(
+                                            "Baixando… ${(progress * 100).roundToInt()}%",
+                                            "Downloading… ${(progress * 100).roundToInt()}%",
+                                        )
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Text(
+                                    text = if (totalSize != null) "$bytesDownloaded / $totalSize" else bytesDownloaded,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (progress == null) {
+                                LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            } else {
+                                LinearWavyProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                            }
+                            OutlinedButton(
+                                onClick = viewModel::cancelUpdateDownload,
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = MdSpacing.minTouchTarget),
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(MdSpacing.xs))
+                                Text(AppLocale.tr("Cancelar download", "Cancel download"))
+                            }
+                        }
                     }
                 }
+
                 is AppUpdateStatus.Verifying -> {
-                    Text(AppLocale.tr("Verificando a integridade do APK…", "Verifying APK integrity…"))
-                    LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(MdSpacing.sm),
+                            verticalArrangement = Arrangement.spacedBy(MdSpacing.sm),
+                        ) {
+                            Text(
+                                text = AppLocale.tr(
+                                    "Verificando a integridade do arquivo baixado…",
+                                    "Verifying downloaded file integrity…",
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
                 }
+
                 is AppUpdateStatus.ReadyToInstall -> {
                     val installable = current.sha256Verified != false
-                    Text(
-                        when (current.sha256Verified) {
-                            true -> AppLocale.tr("SHA-256 verificado.", "SHA-256 verified.")
-                            false -> AppLocale.tr("O SHA-256 do APK não confere.", "The APK SHA-256 does not match.")
-                            null -> AppLocale.tr("A versão publicada não fornece um SHA-256 para comparação.", "The release does not provide a SHA-256 checksum for comparison.")
-                        },
-                    )
+                    val statusBannerColor = when (current.sha256Verified) {
+                        true -> MaterialTheme.colorScheme.primaryContainer
+                        false -> MaterialTheme.colorScheme.errorContainer
+                        null -> MaterialTheme.colorScheme.surfaceContainerLow
+                    }
+                    val statusBannerContent = when (current.sha256Verified) {
+                        true -> MaterialTheme.colorScheme.onPrimaryContainer
+                        false -> MaterialTheme.colorScheme.onErrorContainer
+                        null -> MaterialTheme.colorScheme.onSurface
+                    }
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = statusBannerColor,
+                        contentColor = statusBannerContent,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(MdSpacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(MdSpacing.sm),
+                        ) {
+                            Icon(
+                                imageVector = when (current.sha256Verified) {
+                                    true -> Icons.Rounded.VerifiedUser
+                                    false -> Icons.Rounded.ErrorOutline
+                                    null -> Icons.Rounded.CheckCircle
+                                },
+                                contentDescription = null,
+                            )
+                            Text(
+                                text = when (current.sha256Verified) {
+                                    true -> AppLocale.tr(
+                                        "Arquivo verificado e pronto para instalar.",
+                                        "File verified and ready to install.",
+                                    )
+                                    false -> AppLocale.tr(
+                                        "A verificação de integridade falhou. Baixe a atualização novamente.",
+                                        "File integrity check failed. Download the update again.",
+                                    )
+                                    null -> AppLocale.tr(
+                                        "Download concluído e pronto para instalar.",
+                                        "Download complete and ready to install.",
+                                    )
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
                     if (installable && canInstallUpdates) {
                         Button(
                             onClick = {
                                 if (!viewModel.launchUpdateInstaller()) {
                                     viewModel.refreshInstallPermission()
                                     scope.launch {
-                                        snackbar.showSnackbar(AppLocale.tr("Não foi possível abrir o instalador.", "Could not open the installer."))
+                                        snackbar.showSnackbar(
+                                            AppLocale.tr(
+                                                "Não foi possível abrir o instalador.",
+                                                "Could not open the installer.",
+                                            ),
+                                        )
                                     }
                                 }
                             },
                             shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = MdSpacing.minTouchTarget),
                         ) {
+                            Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(MdSpacing.xs))
                             Text(AppLocale.tr("Instalar atualização", "Install update"))
                         }
                     } else if (installable) {
                         Text(
-                            AppLocale.tr(
+                            text = AppLocale.tr(
                                 "Nas configurações do Android, habilite “Instalar apps desconhecidos” para o wMANdroid. Depois, volte para instalar a atualização.",
                                 "In Android settings, allow wMANdroid to install unknown apps. Then return to install the update.",
                             ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        OutlinedButton(
+                        FilledTonalButton(
                             onClick = {
                                 if (!viewModel.openUnknownSourcesSettings()) {
                                     scope.launch {
-                                        snackbar.showSnackbar(AppLocale.tr("Não foi possível abrir as configurações do Android.", "Could not open Android settings."))
+                                        snackbar.showSnackbar(
+                                            AppLocale.tr(
+                                                "Não foi possível abrir as configurações do Android.",
+                                                "Could not open Android settings.",
+                                            ),
+                                        )
                                     }
                                 }
                             },
                             shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = MdSpacing.minTouchTarget),
                         ) {
-                            Text(AppLocale.tr("Abrir configurações", "Open settings"))
+                            Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(MdSpacing.xs))
+                            Text(
+                                text = AppLocale.tr(
+                                    "Abrir configurações de permissão",
+                                    "Open install permission settings",
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
+
                 is AppUpdateStatus.NoCompatibleApk -> {
-                    Text(AppLocale.tr("A versão publicada não tem um APK compatível.", "The release has no compatible APK."))
-                    OutlinedButton(
-                        onClick = {
-                            if (runCatching { uriHandler.openUri(current.releasePageUrl) }.isFailure) {
-                                scope.launch {
-                                    snackbar.showSnackbar(AppLocale.tr("Não foi possível abrir a página da versão.", "Could not open the release page."))
-                                }
-                            }
-                        },
-                        shapes = ButtonDefaults.shapes(),
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(AppLocale.tr("Ver versão no GitHub", "View release on GitHub"))
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(MdSpacing.sm),
+                            verticalArrangement = Arrangement.spacedBy(MdSpacing.sm),
+                        ) {
+                            Text(
+                                text = AppLocale.tr(
+                                    "A versão publicada (v${current.latestVersion}) não possui um APK compatível anexado.",
+                                    "The published release (v${current.latestVersion}) does not have a compatible APK attached.",
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    if (runCatching { uriHandler.openUri(current.releasePageUrl) }.isFailure) {
+                                        scope.launch {
+                                            snackbar.showSnackbar(
+                                                AppLocale.tr(
+                                                    "Não foi possível abrir a página da versão.",
+                                                    "Could not open the release page.",
+                                                ),
+                                            )
+                                        }
+                                    }
+                                },
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = MdSpacing.minTouchTarget),
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(MdSpacing.xs))
+                                Text(AppLocale.tr("Ver versão no GitHub", "View release on GitHub"))
+                            }
+                        }
                     }
                 }
+
                 is AppUpdateStatus.Error -> {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(MdSpacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(MdSpacing.sm),
+                        ) {
+                            Icon(
+                                imageVector = if (current.isOffline) Icons.Rounded.WifiOff else Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                            )
+                            Text(
+                                text = if (current.isOffline) {
+                                    AppLocale.tr(
+                                        "Sem conexão com o GitHub. Verifique sua internet e tente novamente.",
+                                        "Could not reach GitHub. Check your internet connection and try again.",
+                                    )
+                                } else {
+                                    current.message
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Botão principal de verificação (secundário quando já há botão primário de baixar/instalar)
+            if (!isActivelyDownloadingOrVerifying) {
+                val hasPrimaryReleaseButton = status is AppUpdateStatus.UpdateAvailable ||
+                    (status is AppUpdateStatus.ReadyToInstall && (status as AppUpdateStatus.ReadyToInstall).sha256Verified != false)
+                val checkLabel = when {
+                    status == AppUpdateStatus.Checking -> AppLocale.tr("Verificando atualizações…", "Checking for updates…")
+                    hasPrimaryReleaseButton -> AppLocale.tr("Verificar novamente", "Check again")
+                    else -> AppLocale.tr("Verificar atualizações", "Check for updates")
+                }
+                val buttonContent: @Composable () -> Unit = {
+                    if (status == AppUpdateStatus.Checking) {
+                        LoadingIndicator(modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(MdSpacing.sm))
+                    } else {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(MdSpacing.xs))
+                    }
                     Text(
-                        if (current.isOffline) {
-                            AppLocale.tr("Sem conexão com o GitHub. Verifique sua conexão e tente novamente.", "Could not reach GitHub. Check your connection and try again.")
-                        } else {
-                            current.message
-                        },
-                        color = MaterialTheme.colorScheme.error,
+                        text = checkLabel,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+                if (hasPrimaryReleaseButton) {
+                    OutlinedButton(
+                        onClick = viewModel::checkForUpdatesNow,
+                        enabled = checkEnabled,
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = MdSpacing.minTouchTarget),
+                    ) { buttonContent() }
+                } else {
+                    FilledTonalButton(
+                        onClick = viewModel::checkForUpdatesNow,
+                        enabled = checkEnabled,
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = MdSpacing.minTouchTarget),
+                    ) { buttonContent() }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Preferência de verificação automática
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = MdSpacing.minTouchTarget)
+                    .clip(MaterialTheme.shapes.small)
+                    .toggleable(
+                        value = autoCheckEnabled,
+                        role = Role.Switch,
+                        onValueChange = viewModel::setAutoCheckAppUpdates,
+                    )
+                    .padding(vertical = MdSpacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MdSpacing.sm),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = AppLocale.tr("Verificação automática", "Automatic checks"),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = AppLocale.tr(
+                            "Verifica novas versões discretamente ao abrir o aplicativo.",
+                            "Quietly checks for new releases when opening the app.",
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = autoCheckEnabled, onCheckedChange = null)
             }
         }
     }
