@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img alt="Release v0.2.0" src="https://img.shields.io/badge/release-v0.2.0-0070D1?style=flat-square">
+  <img alt="Release v0.3.0" src="https://img.shields.io/badge/release-v0.3.0-0070D1?style=flat-square">
   <img alt="Android 8.0+ (API 26)" src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?style=flat-square">
   <img alt="Kotlin 2.0.21" src="https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?style=flat-square">
   <img alt="Material 3 Expressive" src="https://img.shields.io/badge/Material%203-Expressive-6750A4?style=flat-square">
@@ -41,30 +41,35 @@ The client is engineered around the constraints of the console's embedded HTTP s
 
 ## Key Features
 
+- **Navigation & Lifecycle**
+  - Interactive horizontal swipe across the 5 main tabs (`Home`, `Library`, `Functions`, `Files`, `webMAN`), synchronized with the bottom bar and navigation rail while preserving scroll state, nested gestures, and reduced-motion preferences.
+  - Automatic 3-minute foreground timeout when disconnected from the console, displaying a confirmation prompt instead of closing if an active file transfer or package operation is in progress.
 - **Home**
-  - Live CPU and GPU (`RSX`) temperature readings with thermal severity colors.
+  - Live CPU and GPU (`RSX`) temperature readings with thermal severity colors and responsive layout for narrow screens or large system fonts.
   - Fan speed control across `SYSCON`, `Dynamic`, `Manual`, and `Classic Mode`.
   - Mounted title card with unmount action and quick **Return to last game** shortcut.
-  - **Games & apps** section featuring the persistent **My Games** folder (opening the Library) alongside installed system titles.
+  - **Games & apps** section showing XMB-installed titles directly alongside the **My Games** folder (opening the Library catalog without duplicate entries).
   - Customizable quick actions and optional top bar power buttons (Restart / Shut down).
 - **Library**
-  - Automatic cascading list loader with manual refresh support.
+  - Fresh console queries on startup/console switch with clean offline handling and no persisted game list/metadata (100 MB cover disk cache only).
+  - Direct XMB installed apps alongside the **My Games** folder for [**webMAN MOD**](https://github.com/aldostools/webMAN-MOD) titles, with unified search and category/folder filters reaching inside **My Games**.
   - Search by title or Title ID, grid/list layout toggle, and category filters (`All`, `Console`, `Classic 2`, `Classic 1`, `Handheld`, `Videos`, `ROMs`).
-  - Mount, mount & launch, or unmount directly from the item sheet.
+  - Item details sheet with mount, mount & launch, unmount, advanced mount options, and **Update game** (clear cover cache & rescan catalog with pre-action explanation).
 - **Functions**
-  - Virtual gamepad (**VPAD**), live screen capture, display controls, and system quick actions.
-  - **PS3MAPI** panel (LEDs, buzzer, plugins, syscalls, and status).
-  - GPU clock control (**RSX Overclock**), **Thermal Chart**, and an **Updates** catalog with sequential availability checks against upstream hosts.
+  - Virtual gamepad (**VPAD**) with live XMB BMP **Capture screen** saving directly to a user-selected folder, display controls, and system quick actions.
+  - **PS3MAPI** panel (LEDs, buzzer, folder mapping, VSH/process modules, syscalls, Artemis, and `IDPS`/`PSID` protected by device biometrics/screen lock with `FLAG_SECURE` and auto-hide).
+  - GPU clock control (**RSX Overclock**), **Thermal Chart**, **Updates** catalog with sequential availability checks, plugin controls (**Unload** with standard confirm, **Uninstall** with 5s destructive countdown on Full edition), and **webMAN MOD Help** opening console-hosted documentation in the browser when available.
 - **Package Manager**
   - Clean 4-item root layout: **Network content**, **Install package files**, **Delete package files**, and **Download file by URL on console**.
   - Verified `.pkg` installation and deletion workflow reporting exact states (`In progress`, `Completed`, `Could not confirm`, `Failed`) without false failure banners.
 - **File Manager & Transfers**
   - Directory browser on the console, built-in text editor, and transfer queue.
 - **App & [webMAN MOD](https://github.com/aldostools/webMAN-MOD) Settings**
-  - Multi-console profile management over LAN.
+  - Multi-console profile management over LAN and biometric protection for console credentials, `MAC` addresses, and sensitive IDs.
   - Light/Dark/System theme, Dynamic Color (Android 12+), and built-in language switcher (**Follow device language**, **Português (Brasil)**, **English (United States)**).
   - Toggle to show or hide top bar power buttons on Home.
-  - Optional background monitoring service and **Overheat alert on Android** (disabled by default), synced with the console's dynamic thermal target.
+  - Dedicated compact notification status icon, large brand icon, dynamic online notification actions (**Shut down**, **Restart** via confirmation dialog, **Insert disc** / **Eject disc**), and optional **Overheat alert on Android** (disabled by default).
+  - Built-in **App updates** via GitHub Releases (`rorati/wmandroid`) with optional auto-check, release notes, cancelable APK download, `SHA-256` checksum verification, and Android package installer integration.
   - Full [**webMAN MOD**](https://github.com/aldostools/webMAN-MOD) server settings form organized into 10 sections with search, horizontal filter pills, save verification, and confirmation dialogs for sensitive actions.
 
 ---
@@ -82,9 +87,9 @@ Grab the prebuilt APK from the releases page:
 
 👉 **[GitHub Releases — rorati/wmandroid](https://github.com/rorati/wmandroid/releases)**
 
-- Current release asset: **`MANdroid-v0.2.0.apk`** (published under the previous `MANdroid` name; paired with `SHA256SUMS.txt` for checksum verification — the next update will adopt the **wMANdroid** name).
+- Current release asset: **`wMANdroid-v0.3.0.apk`** (paired with `SHA256SUMS.txt` for integrity verification). You can also check for, verify, and install updates directly from **App settings → App updates**.
 - When installing outside an app store, grant permission to install apps from unknown sources if prompted by Android.
-- This build is signed with the standard `Android Debug` development key, allowing direct in-place upgrades over `v0.1.0`.
+- This build is signed with the standard `Android Debug` development key, allowing direct in-place upgrades over `v0.2.0` and `v0.1.0`.
 
 ---
 
@@ -100,7 +105,7 @@ Grab the prebuilt APK from the releases page:
 Run inside the Android project directory:
 
 ```bash
-# Run all unit tests (87 tests)
+# Run all unit tests (100 tests)
 ./gradlew testDebugUnitTest
 
 # Build the Debug APK
@@ -120,8 +125,9 @@ The built APK is output to `app/build/outputs/apk/debug/app-debug.apk`.
 - **Navigation & Lifecycle:** `navigation-compose` `2.8.5`, `lifecycle` `2.8.7`.
 - **Networking, HTML & Images:** `OkHttp` `4.12.0`, `Jsoup` `1.18.3`, `Coil` `2.7.0`.
 - **Persistence & Serialization:** `DataStore Preferences` `1.1.1`, `kotlinx-serialization-json` `1.7.3`, `kotlinx-coroutines` `1.9.0`.
+- **Security & Biometrics:** `androidx.biometric` `1.1.0` for device screen-lock / biometric verification and `FLAG_SECURE` screen protection.
 - **Dependency Injection:** manual `AppContainer` wiring with no KSP annotation processors.
-- **Quality & Testing:** **87 unit tests** powered by `JUnit 4` and `MockWebServer`, covering binary/HTML parsers, URL encoding, Android ICU regex compatibility, repository flows, and ViewModel behavior.
+- **Quality & Testing:** **100 unit tests** powered by `JUnit 4` and `MockWebServer`, covering binary/HTML parsers, URL encoding, Android ICU regex compatibility, notification actions, GitHub update verification, repository flows, and ViewModel behavior.
 - **Protocol Reference:** see [docs/WEBMAN_PROTOCOL.md](docs/WEBMAN_PROTOCOL.md) for the full map of endpoints and local server pages.
 
 ---
@@ -149,6 +155,7 @@ Official monochrome vector brand assets live in `docs/brand/` (from the **wMANdr
 | `ACCESS_NETWORK_STATE` / `ACCESS_WIFI_STATE` | Check local network availability before and during requests |
 | `POST_NOTIFICATIONS` | Show optional persistent status notifications and overheat alerts on Android 13+ |
 | `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_DATA_SYNC` | Keep optional background status and thermal monitoring active |
+| `REQUEST_INSTALL_PACKAGES` | Trigger the system installer after verifying an optional GitHub Release update |
 
 ---
 
