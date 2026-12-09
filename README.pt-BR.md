@@ -69,7 +69,7 @@ O cliente foi projetado respeitando as limitações do servidor HTTP embarcado n
   - Tema claro/escuro/sistema, suporte a Cores Dinâmicas (Android 12+) e seletor de idioma integrado (**Seguir idioma do celular**, **Português (Brasil)** e **English (United States)**).
   - Controle de exibição dos botões de energia na barra superior do Início.
   - Notificação de status com ícone compacto dedicado, ícone expandido da marca, ações dinâmicas quando online (**Desligar**, **Reiniciar** com confirmação no app e **Inserir disco** / **Ejetar disco**) e **Alerta de superaquecimento no Android** (desligado por padrão).
-  - Nova seção **Atualizações do aplicativo** integrada ao GitHub Releases (`rorati/wmandroid`) com verificação automática opcional, notas da versão, download cancelável com progresso, checagem `SHA-256` e instalação via `FileProvider`.
+  - Nova seção **Atualizações do aplicativo** integrada ao GitHub Releases (`rorati/wmandroid`) com verificação automática opcional, notas da versão, download cancelável com progresso e instalação via `FileProvider`.
   - Formulário completo de configurações do [**webMAN MOD**](https://github.com/aldostools/webMAN-MOD) organizado em 10 seções com busca, filtros horizontais, validação de salvamento e confirmações para ações sensíveis.
 
 ---
@@ -87,7 +87,7 @@ Baixe o pacote pronto na página de lançamentos:
 
 👉 **[GitHub Releases — rorati/wmandroid](https://github.com/rorati/wmandroid/releases)**
 
-- Arquivo da versão atual: **`wMANdroid-v0.3.0.apk`** (acompanhado de `SHA256SUMS.txt` para verificação de integridade). Você também pode verificar, baixar e instalar novas versões diretamente em **Configurações do app → Atualizações do aplicativo**.
+- Arquivo da versão atual: **`wMANdroid-v0.3.0.apk`**. Você também pode verificar, baixar e instalar novas versões diretamente em **Configurações do app → Atualizações do aplicativo**.
 - Por ser distribuído fora de loja oficial, autorize a instalação de fontes desconhecidas no Android quando solicitado.
 - O APK desta versão utiliza a chave de assinatura padrão de desenvolvimento (`Android Debug`), mantendo compatibilidade direta de atualização sobre instalações anteriores da `v0.2.0` e `v0.1.0`.
 

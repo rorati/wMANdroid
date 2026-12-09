@@ -69,7 +69,7 @@ The client is engineered around the constraints of the console's embedded HTTP s
   - Light/Dark/System theme, Dynamic Color (Android 12+), and built-in language switcher (**Follow device language**, **Português (Brasil)**, **English (United States)**).
   - Toggle to show or hide top bar power buttons on Home.
   - Dedicated compact notification status icon, large brand icon, dynamic online notification actions (**Shut down**, **Restart** via confirmation dialog, **Insert disc** / **Eject disc**), and optional **Overheat alert on Android** (disabled by default).
-  - Built-in **App updates** via GitHub Releases (`rorati/wmandroid`) with optional auto-check, release notes, cancelable APK download, `SHA-256` checksum verification, and Android package installer integration.
+  - Built-in **App updates** via GitHub Releases (`rorati/wmandroid`) with optional auto-check, release notes, cancelable APK download, and Android package installer integration.
   - Full [**webMAN MOD**](https://github.com/aldostools/webMAN-MOD) server settings form organized into 10 sections with search, horizontal filter pills, save verification, and confirmation dialogs for sensitive actions.
 
 ---
@@ -87,7 +87,7 @@ Grab the prebuilt APK from the releases page:
 
 👉 **[GitHub Releases — rorati/wmandroid](https://github.com/rorati/wmandroid/releases)**
 
-- Current release asset: **`wMANdroid-v0.3.0.apk`** (paired with `SHA256SUMS.txt` for integrity verification). You can also check for, verify, and install updates directly from **App settings → App updates**.
+- Current release asset: **`wMANdroid-v0.3.0.apk`**. You can also check for and install updates directly from **App settings → App updates**.
 - When installing outside an app store, grant permission to install apps from unknown sources if prompted by Android.
 - This build is signed with the standard `Android Debug` development key, allowing direct in-place upgrades over `v0.2.0` and `v0.1.0`.
 
