@@ -105,7 +105,7 @@ object NotificationHelper {
         ensureChannels(context)
         val statusText = connectionText(connectionState, thermalMonitoringEnabled)
         return NotificationCompat.Builder(context, CHANNEL_CONNECTION)
-            .setSmallIcon(R.drawable.mandroid_monochrome)
+            .setSmallIcon(R.drawable.wmandroid_monochrome)
             .setContentTitle(consoleName.ifBlank { "wMANdroid" })
             .setContentText(statusText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(statusText))
@@ -150,7 +150,7 @@ object NotificationHelper {
             AppLocale.tr("Alerta de temperatura no console", "Console temperature warning")
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_OVERHEAT)
-            .setSmallIcon(R.drawable.mandroid_monochrome)
+            .setSmallIcon(R.drawable.wmandroid_monochrome)
             .setContentTitle(title)
             .setContentText(summary)
             .setStyle(NotificationCompat.BigTextStyle().bigText(detail))

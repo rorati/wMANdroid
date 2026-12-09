@@ -80,7 +80,7 @@ The client is engineered around the constraints of the console's embedded HTTP s
 
 Grab the prebuilt APK from the releases page:
 
-👉 **[GitHub Releases — rorati/mandroid](https://github.com/rorati/mandroid/releases)**
+👉 **[GitHub Releases — rorati/wmandroid](https://github.com/rorati/wmandroid/releases)**
 
 - Current release asset: **`MANdroid-v0.2.0.apk`** (published under the previous `MANdroid` name; paired with `SHA256SUMS.txt` for checksum verification — the next update will adopt the **wMANdroid** name).
 - When installing outside an app store, grant permission to install apps from unknown sources if prompted by Android.
@@ -128,7 +128,7 @@ The built APK is output to `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Visual Identity (`docs/brand/`)
 
-Current monochrome vector brand assets in `docs/brand/` belong to the previous identity (**MANdroid Material 3**) and will be updated to the new **wMANdroid** signature in the next release:
+Official monochrome vector brand assets live in `docs/brand/` (from the **wMANdroid Material 3** kit):
 
 | Asset | Purpose |
 |---|---|

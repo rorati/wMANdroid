@@ -135,7 +135,7 @@ fun WmandroidLogoLoadingIndicator(
 ) {
     val reducedMotion = rememberReducedMotion()
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val logoRes = if (isDark) R.drawable.mandroid_symbol_dark else R.drawable.mandroid_symbol_light
+    val logoRes = if (isDark) R.drawable.wmandroid_symbol_dark else R.drawable.wmandroid_symbol_light
     val contentColor = if (contained) {
         MaterialTheme.colorScheme.onPrimaryContainer
     } else {
@@ -197,8 +197,8 @@ fun WmandroidOpeningSplash(
 ) {
     val reducedMotion = rememberReducedMotion()
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val logoRes = if (isDark) R.drawable.mandroid_logo_dark else R.drawable.mandroid_logo_light
-    val symbolRes = if (isDark) R.drawable.mandroid_symbol_dark else R.drawable.mandroid_symbol_light
+    val logoRes = if (isDark) R.drawable.wmandroid_logo_dark else R.drawable.wmandroid_logo_light
+    val symbolRes = if (isDark) R.drawable.wmandroid_symbol_dark else R.drawable.wmandroid_symbol_light
 
     AnimatedVisibility(
         visible = visible,

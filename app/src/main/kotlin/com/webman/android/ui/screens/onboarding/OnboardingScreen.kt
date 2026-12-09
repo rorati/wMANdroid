@@ -205,7 +205,7 @@ private fun WelcomePage(isDarkBg: Boolean) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        val logoRes = if (isDarkBg) R.drawable.mandroid_logo_dark else R.drawable.mandroid_logo_light
+        val logoRes = if (isDarkBg) R.drawable.wmandroid_logo_dark else R.drawable.wmandroid_logo_light
         Image(
             painter = painterResource(id = logoRes),
             contentDescription = AppLocale.tr("Marca do wMANdroid", "wMANdroid brand"),

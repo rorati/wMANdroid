@@ -49,7 +49,7 @@ fun AboutScreen(
     onReplayOnboarding: () -> Unit,
 ) {
     val isDarkBg = MaterialTheme.colorScheme.surfaceContainer.luminance() < 0.5f
-    val logoRes = if (isDarkBg) R.drawable.mandroid_logo_dark else R.drawable.mandroid_logo_light
+    val logoRes = if (isDarkBg) R.drawable.wmandroid_logo_dark else R.drawable.wmandroid_logo_light
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),

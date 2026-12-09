@@ -80,7 +80,7 @@ O cliente foi projetado respeitando as limitações do servidor HTTP embarcado n
 
 Baixe o pacote pronto na página de lançamentos:
 
-👉 **[GitHub Releases — rorati/mandroid](https://github.com/rorati/mandroid/releases)**
+👉 **[GitHub Releases — rorati/wmandroid](https://github.com/rorati/wmandroid/releases)**
 
 - Arquivo da versão atual: **`MANdroid-v0.2.0.apk`** (publicado com o nome anterior `MANdroid`; acompanhado de `SHA256SUMS.txt` para verificação de integridade — a próxima atualização adotará o nome **wMANdroid**).
 - Por ser distribuído fora de loja oficial, autorize a instalação de fontes desconhecidas no Android quando solicitado.
@@ -128,7 +128,7 @@ O APK compilado é gerado em `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Identidade visual (`docs/brand/`)
 
-Os ativos vetoriais monocromáticos atuais em `docs/brand/` pertencem à identidade anterior (**MANdroid Material 3**) e serão atualizados para a nova assinatura **wMANdroid** na próxima versão:
+Os ativos vetoriais monocromáticos oficiais ficam em `docs/brand/` (do kit **wMANdroid Material 3**):
 
 | Arquivo | Uso |
 |---|---|
