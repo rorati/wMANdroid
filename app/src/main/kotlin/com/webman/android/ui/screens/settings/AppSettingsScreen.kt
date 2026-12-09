@@ -56,6 +56,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -77,6 +78,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -85,6 +87,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.webman.android.BuildConfig
+import com.webman.android.data.parser.SetupFormParser
+import com.webman.android.data.update.AppUpdateStatus
 import com.webman.android.model.AppLanguage
 import com.webman.android.model.ConnectionState
 import com.webman.android.model.LibraryOrganization
@@ -99,6 +104,10 @@ import com.webman.android.ui.theme.MdSpacing
 import com.webman.android.ui.theme.expressivePressScale
 import com.webman.android.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.launch
+import java.text.DateFormat
+import java.time.Instant
+import java.util.Date
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -128,6 +137,7 @@ fun AppSettingsScreen(
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshCoverCacheSize()
+        viewModel.refreshInstallPermission()
         hasNotifPermission = NotificationHelper.hasNotificationPermission(context)
     }
 
@@ -733,6 +743,12 @@ fun AppSettingsScreen(
                 }
 
                 // 7. Sobre o wMANdroid
+                if (viewModel.appUpdatesEnabled) {
+                    item(key = "app_updates") {
+                        AppUpdatesCard(viewModel, uiState.autoCheckAppUpdates, uiState.canInstallUpdates)
+                    }
+                }
+
                 item(key = "about_wmandroid") {
                     val itemMod = if (reducedMotion) Modifier else Modifier.animateItem(placementSpec = placementSpec)
                     ClickableSettingCard(
@@ -910,5 +926,204 @@ private fun ClickableSettingCard(
             supportingContent = { Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) },
             trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun AppUpdatesCard(
+    viewModel: AppSettingsViewModel,
+    autoCheckEnabled: Boolean,
+    canInstallUpdates: Boolean,
+) {
+    val status by viewModel.appUpdateStatus.collectAsStateWithLifecycle()
+    val uriHandler = LocalUriHandler.current
+    val snackbar = LocalSnackbarHostState.current
+    val scope = rememberCoroutineScope()
+    val release = when (val current = status) {
+        is AppUpdateStatus.UpdateAvailable -> current
+        is AppUpdateStatus.Downloading -> current.info
+        is AppUpdateStatus.Verifying -> current.info
+        is AppUpdateStatus.ReadyToInstall -> current.info
+        else -> null
+    }
+    val latestVersion = when (val current = status) {
+        is AppUpdateStatus.UpToDate -> current.latestVersion
+        is AppUpdateStatus.NoCompatibleApk -> current.latestVersion
+        else -> release?.latestVersion
+    }
+    val checkEnabled = when (status) {
+        AppUpdateStatus.Checking, is AppUpdateStatus.Downloading, is AppUpdateStatus.Verifying -> false
+        else -> true
+    }
+    val dateFormat = DateFormat.getDateInstance(DateFormat.MEDIUM, AppLocale.resolveLocale())
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(
+            modifier = Modifier.padding(MdSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(MdSpacing.sm),
+        ) {
+            Text(
+                AppLocale.tr("Atualizações do aplicativo", "App updates"),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(AppLocale.tr("Versão atual: ${BuildConfig.VERSION_NAME}", "Current version: ${BuildConfig.VERSION_NAME}"))
+            latestVersion?.let {
+                Text(AppLocale.tr("Versão mais recente: $it", "Latest version: $it"))
+            }
+            release?.let { info ->
+                val publishedDate = info.publishedAt?.let { publishedAt ->
+                    runCatching { dateFormat.format(Date.from(Instant.parse(publishedAt))) }.getOrNull()
+                }
+                publishedDate?.let { Text(AppLocale.tr("Publicada em $it", "Published on $it")) }
+                val notes = info.releaseNotes
+                if (notes.isNotBlank()) {
+                    val safeNotes = remember(notes, AppLocale.currentLanguage) {
+                        SetupFormParser.sanitizeServerText(notes, localized = true)
+                    }
+                    Text(AppLocale.tr("Notas da atualização", "Release notes"), style = MaterialTheme.typography.titleSmall)
+                    Text(safeNotes, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.small)
+                    .toggleable(
+                        value = autoCheckEnabled,
+                        role = Role.Switch,
+                        onValueChange = viewModel::setAutoCheckAppUpdates,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MdSpacing.sm),
+            ) {
+                Text(
+                    AppLocale.tr("Verificar atualizações automaticamente", "Check for updates automatically"),
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(checked = autoCheckEnabled, onCheckedChange = null)
+            }
+            OutlinedButton(
+                onClick = viewModel::checkForUpdatesNow,
+                enabled = checkEnabled,
+                shapes = ButtonDefaults.shapes(),
+            ) {
+                Text(AppLocale.tr("Verificar atualizações", "Check for updates"))
+            }
+
+            when (val current = status) {
+                AppUpdateStatus.Idle -> Unit
+                AppUpdateStatus.Checking -> {
+                    Text(AppLocale.tr("Verificando atualizações…", "Checking for updates…"))
+                    LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                is AppUpdateStatus.UpToDate -> {
+                    Text(AppLocale.tr("O aplicativo está atualizado.", "The app is up to date."))
+                    val checkedAt = dateFormat.format(Date(current.checkedAtMs))
+                    Text(AppLocale.tr("Última verificação em $checkedAt", "Last checked on $checkedAt"))
+                }
+                is AppUpdateStatus.UpdateAvailable -> {
+                    FilledTonalButton(onClick = viewModel::downloadAvailableUpdate, shapes = ButtonDefaults.shapes()) {
+                        Text(AppLocale.tr("Baixar atualização", "Download update"))
+                    }
+                }
+                is AppUpdateStatus.Downloading -> {
+                    val progress = current.progress
+                        .takeIf { current.totalBytes > 0 && it.isFinite() }
+                        ?.coerceIn(0f, 1f)
+                    val bytesDownloaded = SystemMetrics.formatStorageBytes(current.bytesDownloaded)
+                    Text(
+                        if (progress == null) AppLocale.tr("$bytesDownloaded baixados", "$bytesDownloaded downloaded")
+                        else AppLocale.tr("Baixando… ${(progress * 100).roundToInt()}%", "Downloading… ${(progress * 100).roundToInt()}%"),
+                    )
+                    if (progress == null) {
+                        LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    } else {
+                        LinearWavyProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                    }
+                    OutlinedButton(onClick = viewModel::cancelUpdateDownload, shapes = ButtonDefaults.shapes()) {
+                        Text(AppLocale.tr("Cancelar", "Cancel"))
+                    }
+                }
+                is AppUpdateStatus.Verifying -> {
+                    Text(AppLocale.tr("Verificando a integridade do APK…", "Verifying APK integrity…"))
+                    LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                is AppUpdateStatus.ReadyToInstall -> {
+                    val installable = current.sha256Verified != false
+                    Text(
+                        when (current.sha256Verified) {
+                            true -> AppLocale.tr("SHA-256 verificado.", "SHA-256 verified.")
+                            false -> AppLocale.tr("O SHA-256 do APK não confere.", "The APK SHA-256 does not match.")
+                            null -> AppLocale.tr("A versão publicada não fornece um SHA-256 para comparação.", "The release does not provide a SHA-256 checksum for comparison.")
+                        },
+                    )
+                    if (installable && canInstallUpdates) {
+                        Button(
+                            onClick = {
+                                if (!viewModel.launchUpdateInstaller()) {
+                                    viewModel.refreshInstallPermission()
+                                    scope.launch {
+                                        snackbar.showSnackbar(AppLocale.tr("Não foi possível abrir o instalador.", "Could not open the installer."))
+                                    }
+                                }
+                            },
+                            shapes = ButtonDefaults.shapes(),
+                        ) {
+                            Text(AppLocale.tr("Instalar atualização", "Install update"))
+                        }
+                    } else if (installable) {
+                        Text(
+                            AppLocale.tr(
+                                "Nas configurações do Android, habilite “Instalar apps desconhecidos” para o wMANdroid. Depois, volte para instalar a atualização.",
+                                "In Android settings, allow wMANdroid to install unknown apps. Then return to install the update.",
+                            ),
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                if (!viewModel.openUnknownSourcesSettings()) {
+                                    scope.launch {
+                                        snackbar.showSnackbar(AppLocale.tr("Não foi possível abrir as configurações do Android.", "Could not open Android settings."))
+                                    }
+                                }
+                            },
+                            shapes = ButtonDefaults.shapes(),
+                        ) {
+                            Text(AppLocale.tr("Abrir configurações", "Open settings"))
+                        }
+                    }
+                }
+                is AppUpdateStatus.NoCompatibleApk -> {
+                    Text(AppLocale.tr("A versão publicada não tem um APK compatível.", "The release has no compatible APK."))
+                    OutlinedButton(
+                        onClick = {
+                            if (runCatching { uriHandler.openUri(current.releasePageUrl) }.isFailure) {
+                                scope.launch {
+                                    snackbar.showSnackbar(AppLocale.tr("Não foi possível abrir a página da versão.", "Could not open the release page."))
+                                }
+                            }
+                        },
+                        shapes = ButtonDefaults.shapes(),
+                    ) {
+                        Text(AppLocale.tr("Ver versão no GitHub", "View release on GitHub"))
+                    }
+                }
+                is AppUpdateStatus.Error -> {
+                    Text(
+                        if (current.isOffline) {
+                            AppLocale.tr("Sem conexão com o GitHub. Verifique sua conexão e tente novamente.", "Could not reach GitHub. Check your connection and try again.")
+                        } else {
+                            current.message
+                        },
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        }
     }
 }

@@ -63,6 +63,7 @@ data class PackageManagerUiState(
 class PackageManagerViewModel(
     private val repository: WebmanRepository,
     private val localPkgHttpServer: LocalPkgHttpServer,
+    private val packageOperationActiveFlow: MutableStateFlow<Boolean>? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -83,6 +84,14 @@ class PackageManagerViewModel(
     private var actionJob: Job? = null
 
     init {
+        packageOperationActiveFlow?.let { activeFlow ->
+            viewModelScope.launch {
+                uiState.collect { state ->
+                    activeFlow.value = state.isBusy || activeLocalSession != null ||
+                        state.operationResult?.status == PackageOperationStatus.IN_PROGRESS
+                }
+            }
+        }
         refreshLocalServerAvailability()
         viewModelScope.launch {
             var lastKey: String? = repository.activeProfile.value?.connectionKey()
@@ -584,16 +593,18 @@ class PackageManagerViewModel(
 
     override fun onCleared() {
         stopLocalServerSession()
+        packageOperationActiveFlow?.value = false
         super.onCleared()
     }
 
     class Factory(
         private val repository: WebmanRepository,
         private val localPkgHttpServer: LocalPkgHttpServer,
+        private val packageOperationActiveFlow: MutableStateFlow<Boolean>? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return PackageManagerViewModel(repository, localPkgHttpServer) as T
+            return PackageManagerViewModel(repository, localPkgHttpServer, packageOperationActiveFlow) as T
         }
     }
 }

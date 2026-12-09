@@ -1,5 +1,8 @@
 package com.webman.android.ui.screens.functions
 
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +28,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CloudDownload
@@ -83,6 +87,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -138,10 +143,12 @@ fun FunctionsScreen(
     onOpenPs3Mapi: () -> Unit,
     onOpenConsoleSwitcher: () -> Unit,
     onOpenAppSettings: () -> Unit,
+    isActiveTab: Boolean = true,
     onEditConsoleFile: (String) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = LocalSnackbarHostState.current
+    val context = LocalContext.current
 
     // Diálogos do cartão Sistema (todos os itens abrem diálogo explicativo antes de agir)
     var showReloadXmbDialog by remember { mutableStateOf(false) }
@@ -176,8 +183,8 @@ fun FunctionsScreen(
     var unloadFanMode by remember { mutableStateOf<Int?>(null) }
     var showUninstallDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(uiState.activeProfile?.connectionKey()) {
-        viewModel.ensureLoaded()
+    LaunchedEffect(uiState.activeProfile?.connectionKey(), isActiveTab) {
+        if (isActiveTab) viewModel.ensureLoaded()
     }
 
     LaunchedEffect(viewModel) {
@@ -613,6 +620,7 @@ fun FunctionsScreen(
                 item(key = "sec_plugin_footer") {
                     val itemMod = if (reducedMotion) Modifier else Modifier.animateItem(placementSpec = placementSpec)
                     val baseReason = baseDisabledReason()
+                    val fullReason = fullDisabledReason()
                     FunctionsGridSectionCard(
                         title = AppLocale.tr("Plugin no console", "Plugin on console"),
                         modifier = itemMod,
@@ -634,9 +642,45 @@ fun FunctionsScreen(
                                 label = AppLocale.tr("Desinstalar webMAN MOD", "Uninstall webMAN MOD"),
                                 description = AppLocale.tr("Remove o plugin do console e reinicia automaticamente.", "Removes plugin from console and restarts automatically."),
                                 icon = Icons.Rounded.DeleteForever,
-                                enabled = online && !uiState.isBusy,
-                                disabledReason = baseReason,
+                                enabled = fullOnly && !uiState.isBusy,
+                                disabledReason = fullReason,
                                 onClick = { showUninstallDialog = true },
+                            ),
+                            FunctionGridItem(
+                                id = "webman_help",
+                                label = AppLocale.tr("Ajuda do webMAN MOD", "webMAN MOD Help"),
+                                description = if (uiState.isCheckingWebmanHelp) {
+                                    AppLocale.tr(
+                                        "Verificando ajuda do webMAN MOD no console...",
+                                        "Checking webMAN MOD help on console...",
+                                    )
+                                } else {
+                                    AppLocale.tr(
+                                        "Verifica a disponibilidade no console e abre a documentação no navegador.",
+                                        "Checks console availability and opens the documentation in your browser.",
+                                    )
+                                },
+                                icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                                enabled = !uiState.isCheckingWebmanHelp,
+                                onClick = {
+                                    viewModel.requestOpenWebmanHelp { helpUrl ->
+                                        runCatching {
+                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(helpUrl)).apply {
+                                                if (context !is Activity) {
+                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                }
+                                            }
+                                            context.startActivity(intent)
+                                        }.onFailure {
+                                            viewModel.reportWebmanHelpUnavailable(
+                                                AppLocale.tr(
+                                                    "Nenhum navegador disponível para abrir $helpUrl. Você pode consultar o guia local do app.",
+                                                    "No browser app available to open $helpUrl. You can open the local app guide instead.",
+                                                ),
+                                            )
+                                        }
+                                    }
+                                },
                             ),
                         ),
                     )
@@ -1362,7 +1406,6 @@ fun FunctionsScreen(
             dismissLabel = AppLocale.tr("Cancelar", "Cancel"),
             icon = Icons.Rounded.PowerOff,
             isDestructive = true,
-            confirmCountdownSeconds = 5,
             onConfirm = {
                 showUnloadDialog = false
                 viewModel.unloadWebmanWithFanMode(unloadFanMode)
@@ -1406,12 +1449,28 @@ fun FunctionsScreen(
             dismissLabel = AppLocale.tr("Cancelar", "Cancel"),
             icon = Icons.Rounded.DeleteForever,
             isDestructive = true,
+            confirmEnabled = fullOnly && !uiState.isBusy,
             confirmCountdownSeconds = 5,
             onConfirm = {
                 showUninstallDialog = false
                 viewModel.uninstallWebman()
             },
             onDismiss = { showUninstallDialog = false },
+        )
+    }
+
+    uiState.webmanHelpUnavailableReason?.let { reason ->
+        WebmanExpressiveDialog(
+            title = AppLocale.tr("Ajuda do webMAN MOD indisponível", "webMAN MOD Help unavailable"),
+            message = reason,
+            confirmLabel = AppLocale.tr("Abrir guia local", "Open local guide"),
+            dismissLabel = AppLocale.tr("Fechar", "Close"),
+            icon = Icons.AutoMirrored.Rounded.HelpOutline,
+            onConfirm = {
+                viewModel.dismissWebmanHelpDialog()
+                onOpenHelp()
+            },
+            onDismiss = viewModel::dismissWebmanHelpDialog,
         )
     }
 }

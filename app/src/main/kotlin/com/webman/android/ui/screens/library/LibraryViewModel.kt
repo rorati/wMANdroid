@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -56,6 +57,12 @@ data class LibraryUiState(
     val inspectionSfoPath: String? = null,
     val bdInfoTitle: String? = null,
     val bdInfoResult: String? = null,
+    // Meus Jogos folder state
+    val isInMyGamesFolder: Boolean = false,
+    val myGamesFolderGames: List<GameItem> = emptyList(),
+    val rootXmbGames: List<GameItem> = emptyList(),
+    // Update selected game
+    val isUpdatingSelectedGame: Boolean = false,
 ) {
     val isLiteEdition: Boolean
         get() = (connectionState as? ConnectionState.Online)?.status?.webmanEdition == WebmanEdition.LITE
@@ -84,6 +91,7 @@ data class LibraryUiState(
 class LibraryViewModel(
     private val repository: WebmanRepository,
     private val consolePreferences: ConsolePreferences,
+    private val onEvictCover: (String) -> Unit = {},
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LibraryUiState())
@@ -126,6 +134,24 @@ class LibraryViewModel(
         }
 
         viewModelScope.launch {
+            repository.cachedGames.drop(1).collect { games ->
+                if (_uiState.value.activeProfile != null && (games.isNotEmpty() || regularGames.isNotEmpty())) {
+                    regularGames = games
+                    applyMergedGames()
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            repository.cachedXmbGames.drop(1).collect { games ->
+                if (_uiState.value.activeProfile != null && (games.isNotEmpty() || xmbGames.isNotEmpty())) {
+                    xmbGames = games
+                    applyMergedGames()
+                }
+            }
+        }
+
+        viewModelScope.launch {
             var previousKey: String? = null
             repository.activeProfile.collect { profile ->
                 val newKey = profile?.connectionKey()
@@ -160,6 +186,10 @@ class LibraryViewModel(
                             inspectionSfoPath = null,
                             bdInfoTitle = null,
                             bdInfoResult = null,
+                            isInMyGamesFolder = false,
+                            myGamesFolderGames = emptyList(),
+                            rootXmbGames = emptyList(),
+                            isUpdatingSelectedGame = false,
                         ).withRecomputedConnection()
                     }
                 } else {
@@ -371,7 +401,8 @@ class LibraryViewModel(
 
     fun onSearchQueryChange(query: String) {
         _uiState.update { state ->
-            val filtered = filterGames(state.allGames, query, state.selectedTab, state.selectedPlatform)
+            val sourceGames = if (state.isInMyGamesFolder) state.myGamesFolderGames else state.allGames
+            val filtered = filterGames(sourceGames, query, state.selectedTab, state.selectedPlatform)
             state.copy(
                 searchQuery = query,
                 filteredGames = filtered,
@@ -387,7 +418,8 @@ class LibraryViewModel(
                 LibraryTab.GAMES -> if (state.selectedPlatform.isGameCategory) state.selectedPlatform else GamePlatform.ALL
                 LibraryTab.MOVIES -> if (state.selectedPlatform.isMovieCategory) state.selectedPlatform else GamePlatform.ALL
             }
-            val filtered = filterGames(state.allGames, state.searchQuery, tab, validPlatform)
+            val sourceGames = if (state.isInMyGamesFolder) state.myGamesFolderGames else state.allGames
+            val filtered = filterGames(sourceGames, state.searchQuery, tab, validPlatform)
             state.copy(
                 selectedTab = tab,
                 selectedPlatform = validPlatform,
@@ -405,7 +437,8 @@ class LibraryViewModel(
                 platform.isMovieCategory && state.selectedTab == LibraryTab.GAMES -> LibraryTab.ALL
                 else -> state.selectedTab
             }
-            val filtered = filterGames(state.allGames, state.searchQuery, adjustedTab, platform)
+            val sourceGames = if (state.isInMyGamesFolder) state.myGamesFolderGames else state.allGames
+            val filtered = filterGames(sourceGames, state.searchQuery, adjustedTab, platform)
             state.copy(
                 selectedTab = adjustedTab,
                 selectedPlatform = platform,
@@ -422,7 +455,8 @@ class LibraryViewModel(
 
     fun clearFilters() {
         _uiState.update { state ->
-            val filtered = filterGames(state.allGames, "", LibraryTab.ALL, GamePlatform.ALL)
+            val sourceGames = if (state.isInMyGamesFolder) state.myGamesFolderGames else state.allGames
+            val filtered = filterGames(sourceGames, "", LibraryTab.ALL, GamePlatform.ALL)
             state.copy(
                 searchQuery = "",
                 selectedTab = LibraryTab.ALL,
@@ -441,6 +475,102 @@ class LibraryViewModel(
 
     fun selectGame(game: GameItem?) {
         _uiState.update { it.copy(selectedGame = game) }
+    }
+
+    fun enterMyGamesFolder() {
+        _uiState.update { state ->
+            val myGames = state.myGamesFolderGames
+            val filtered = filterGames(myGames, state.searchQuery, state.selectedTab, state.selectedPlatform)
+            state.copy(
+                isInMyGamesFolder = true,
+                filteredGames = filtered,
+                folderGroups = SystemMetrics.groupGamesByFolder(filtered),
+                categoryCounts = buildCategoryCounts(myGames),
+            )
+        }
+        if (_uiState.value.activeProfile != null && _uiState.value.allGames.isEmpty() && !_uiState.value.isLoading) {
+            loadGames(forceRefresh = false)
+        }
+    }
+
+    fun exitMyGamesFolder() {
+        _uiState.update { state ->
+            val filtered = filterGames(state.allGames, state.searchQuery, state.selectedTab, state.selectedPlatform)
+            state.copy(
+                isInMyGamesFolder = false,
+                filteredGames = filtered,
+                folderGroups = SystemMetrics.groupGamesByFolder(filtered),
+                categoryCounts = buildCategoryCounts(state.allGames),
+            )
+        }
+    }
+
+    fun updateSelectedGame() {
+        val game = _uiState.value.selectedGame ?: return
+        val profile = _uiState.value.activeProfile ?: return
+        if (_uiState.value.isUpdatingSelectedGame || actionJob?.isActive == true) return
+        val expectedKey = profile.connectionKey()
+
+        actionJob = viewModelScope.launch {
+            _uiState.update { it.copy(isUpdatingSelectedGame = true) }
+            try {
+                // Evict cover cache for this game
+                val coverUrl = profile.resolveUrl(game.iconPath).orEmpty()
+                if (coverUrl.isNotBlank()) {
+                    onEvictCover(coverUrl)
+                }
+                // Refresh games on console (XMB_ONLY to rescan catalog)
+                repository.refreshGames(reloadXmb = true)
+                    .onSuccess {
+                        if (_uiState.value.activeProfile?.connectionKey() != expectedKey) return@onSuccess
+                        // Reload regular games and xmb games
+                        repository.getGames(forceRefresh = true)
+                            .onSuccess { games ->
+                                if (_uiState.value.activeProfile?.connectionKey() != expectedKey) return@onSuccess
+                                regularGames = games
+                                fetchXmbGamesInternal(expectedKey, forceRefresh = true)
+                                if (_uiState.value.activeProfile?.connectionKey() != expectedKey) return@onSuccess
+                                applyMergedGames()
+                                _uiState.update { state ->
+                                    if (!isSameCatalogEntry(state.selectedGame, game)) return@update state
+                                    val updatedGame = state.allGames.firstOrNull { isSameCatalogEntry(it, game) }
+                                        ?: return@update state
+                                    state.copy(selectedGame = updatedGame)
+                                }
+                                _snackbarMessages.tryEmit(
+                                    AppLocale.tr(
+                                        "Catálogo reescaneado e ${game.title} atualizado.",
+                                        "Catalog rescanned and ${game.title} updated.",
+                                    ),
+                                )
+                            }
+                            .onFailure { error ->
+                                if (_uiState.value.activeProfile?.connectionKey() != expectedKey) return@onFailure
+                                _snackbarMessages.tryEmit(
+                                    error.message?.takeIf { it.isNotBlank() }
+                                        ?: AppLocale.tr("Falha ao recarregar catálogo após atualização.", "Failed to reload catalog after update."),
+                                )
+                            }
+                    }
+                    .onFailure { error ->
+                        if (_uiState.value.activeProfile?.connectionKey() != expectedKey) return@onFailure
+                        _snackbarMessages.tryEmit(
+                            error.message?.takeIf { it.isNotBlank() }
+                                ?: AppLocale.tr("Falha ao reescanear catálogo no console.", "Failed to rescan catalog on console."),
+                        )
+                    }
+            } finally {
+                if (_uiState.value.activeProfile?.connectionKey() == expectedKey) {
+                    _uiState.update { it.copy(isUpdatingSelectedGame = false) }
+                }
+            }
+        }
+    }
+
+    private fun isSameCatalogEntry(candidate: GameItem?, target: GameItem): Boolean {
+        if (candidate == null) return false
+        if (candidate.id == target.id) return true
+        return target.path.isNotBlank() && candidate.path == target.path
     }
 
     fun mountGame(game: GameItem, autoPlay: Boolean) {
@@ -773,36 +903,47 @@ class LibraryViewModel(
     }
 
     private fun applyMergedGames() {
-        applyLoadedGames(mergeGames(regularGames, xmbGames))
+        val uniqueXmb = filterUniqueXmb(regularGames, xmbGames)
+        applyLoadedGames(
+            merged = regularGames + uniqueXmb,
+            myGamesFolder = regularGames,
+            rootXmb = uniqueXmb,
+        )
     }
 
-    private fun mergeGames(regular: List<GameItem>, xmb: List<GameItem>): List<GameItem> {
-        if (xmb.isEmpty()) return regular
+    private fun filterUniqueXmb(regular: List<GameItem>, xmb: List<GameItem>): List<GameItem> {
+        if (xmb.isEmpty()) return emptyList()
         if (regular.isEmpty()) return xmb
         val existingIds = regular.mapNotNull { it.titleId.trim().uppercase().takeIf(String::isNotEmpty) }.toSet()
         val existingPaths = regular.mapNotNull { it.path.trim().trimEnd('/').lowercase().takeIf(String::isNotEmpty) }.toSet()
-        val uniqueXmb = xmb.filter { item ->
+        return xmb.filter { item ->
             val id = item.titleId.trim().uppercase()
             val p = item.path.trim().trimEnd('/').lowercase()
             (id.isEmpty() || id !in existingIds) && (p.isEmpty() || p !in existingPaths)
         }
-        return regular + uniqueXmb
     }
 
-    private fun applyLoadedGames(games: List<GameItem>) {
+    private fun applyLoadedGames(
+        merged: List<GameItem>,
+        myGamesFolder: List<GameItem>,
+        rootXmb: List<GameItem>,
+    ) {
         _uiState.update { state ->
-            val counts = buildCategoryCounts(games)
+            val sourceForFilters = if (state.isInMyGamesFolder) myGamesFolder else merged
+            val counts = buildCategoryCounts(sourceForFilters)
             val validPlatform = if (state.selectedPlatform == GamePlatform.ALL ||
-                games.isEmpty() ||
+                sourceForFilters.isEmpty() ||
                 (counts[state.selectedPlatform] ?: 0) > 0
             ) {
                 state.selectedPlatform
             } else {
                 GamePlatform.ALL
             }
-            val filtered = filterGames(games, state.searchQuery, state.selectedTab, validPlatform)
+            val filtered = filterGames(sourceForFilters, state.searchQuery, state.selectedTab, validPlatform)
             state.copy(
-                allGames = games,
+                allGames = merged,
+                myGamesFolderGames = myGamesFolder,
+                rootXmbGames = rootXmb,
                 categoryCounts = counts,
                 selectedPlatform = validPlatform,
                 filteredGames = filtered,
@@ -921,11 +1062,12 @@ class LibraryViewModel(
     class Factory(
         private val repository: WebmanRepository,
         private val consolePreferences: ConsolePreferences,
+        private val onEvictCover: (String) -> Unit = {},
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             if (modelClass.isAssignableFrom(LibraryViewModel::class.java)) {
-                return LibraryViewModel(repository, consolePreferences) as T
+                return LibraryViewModel(repository, consolePreferences, onEvictCover) as T
             }
             throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
         }

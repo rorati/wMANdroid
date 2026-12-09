@@ -391,7 +391,20 @@ class StubWebmanRepository : WebmanRepository {
         sysBgmEnabled = enable ?: !sysBgmEnabled
         sysBgmEnabled
     }
-    override suspend fun captureXmbScreenshot(fast: Boolean) = fake { ByteArray(64) { if (it == 0) 66 else if (it == 1) 77 else 0 } }
+    override suspend fun captureXmbScreenshot(fast: Boolean) = fake {
+        ByteArray(58).also { bmp ->
+            bmp[0] = 'B'.code.toByte()
+            bmp[1] = 'M'.code.toByte()
+            bmp[2] = 58
+            bmp[10] = 54
+            bmp[14] = 40
+            bmp[18] = 1
+            bmp[22] = 1
+            bmp[26] = 1
+            bmp[28] = 24
+            bmp[34] = 4
+        }
+    }
     override suspend fun enableIngameScreenshot() = fake { }
     override suspend fun toggleVideoRecording() = fake { "Gravação de vídeo alternada." }
     override suspend fun toggleVideoRecordingWithPreset(presetQuery: String?) = fake { "Gravação com predefinição alternada." }
@@ -499,6 +512,7 @@ class StubWebmanRepository : WebmanRepository {
     override suspend fun checkPackageAvailability(url: String) = PackageAvailability.AVAILABLE
     override suspend fun unloadWebman() = fake { }
     override suspend fun uninstallWebman() = fake { }
+    override suspend fun isWebmanHelpAvailable(): Result<Boolean> = fake { true }
     override suspend fun triggerBuzzer(soundId: Int) = fake { }
     override suspend fun setLed(color: Int, mode: Int) = fake { }
     override suspend fun mapFolderMapi(src: String, dst: String) = fake { }

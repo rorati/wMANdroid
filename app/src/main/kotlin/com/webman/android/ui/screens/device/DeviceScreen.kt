@@ -6,6 +6,7 @@ import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
@@ -55,11 +57,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,9 +86,13 @@ import com.webman.android.ui.components.LocalSnackbarHostState
 import com.webman.android.ui.components.WebmanExpressiveDialog
 import com.webman.android.ui.components.rememberConnectionStatusVisual
 import com.webman.android.ui.i18n.AppLocale
+import com.webman.android.ui.security.BiometricAuthHelper
+import com.webman.android.ui.security.HideSensitiveOnBackgroundEffect
+import com.webman.android.ui.security.SecureScreenFlagEffect
 import com.webman.android.ui.theme.ExpressiveIconContainer
 import com.webman.android.ui.theme.MdSpacing
 import com.webman.android.ui.theme.rememberReducedMotion
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -648,68 +657,88 @@ private fun RuntimeCard(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(MdSpacing.sm),
-            ) {
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = MdSpacing.md, vertical = MdSpacing.sm),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+            val fontScale = LocalDensity.current.fontScale
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val stackTiles = maxWidth < 300.dp || fontScale >= 1.35f
+                val uptimeTile: @Composable (Modifier) -> Unit = { tileModifier ->
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = tileModifier,
                     ) {
-                        Text(
-                            text = AppLocale.tr("Tempo ligado", "Uptime"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = uptimeCompact,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (playTimeCompact != null) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = MdSpacing.md, vertical = MdSpacing.sm),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                             Text(
-                                text = AppLocale.tr("Em jogo: $playTimeCompact", "In game: $playTimeCompact"),
+                                text = AppLocale.tr("Tempo ligado", "Uptime"),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = uptimeCompact,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (playTimeCompact != null) {
+                                Text(
+                                    text = AppLocale.tr("Em jogo: $playTimeCompact", "In game: $playTimeCompact"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+                val totalUsageTile: @Composable (Modifier) -> Unit = { tileModifier ->
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = tileModifier,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = MdSpacing.md, vertical = MdSpacing.sm),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = AppLocale.tr("Total de uso", "Total usage"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = totalUsageCompact,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
                 }
 
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.weight(1f),
-                ) {
+                if (stackTiles) {
                     Column(
-                        modifier = Modifier.padding(horizontal = MdSpacing.md, vertical = MdSpacing.sm),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(MdSpacing.sm),
                     ) {
-                        Text(
-                            text = AppLocale.tr("Total de uso", "Total usage"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = totalUsageCompact,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        uptimeTile(Modifier.fillMaxWidth())
+                        totalUsageTile(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(MdSpacing.sm),
+                    ) {
+                        uptimeTile(Modifier.weight(1f))
+                        totalUsageTile(Modifier.weight(1f))
                     }
                 }
             }
@@ -827,6 +856,35 @@ private fun ExtendedHardwareInfoCard(
 ) {
     val reducedMotion = rememberReducedMotion()
     val sizeSpec: FiniteAnimationSpec<IntSize> = MaterialTheme.motionScheme.defaultSpatialSpec()
+    var macUnlocked by remember { mutableStateOf(false) }
+    var showNoScreenLockDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val snackbarHostState = LocalSnackbarHostState.current
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(isOnline) {
+        if (!isOnline) macUnlocked = false
+    }
+    SecureScreenFlagEffect(enabled = macUnlocked)
+    HideSensitiveOnBackgroundEffect { macUnlocked = false }
+
+    if (showNoScreenLockDialog) {
+        WebmanExpressiveDialog(
+            title = AppLocale.tr("Bloqueio de tela necessário", "Screen lock required"),
+            message = AppLocale.tr(
+                "Configure um PIN, senha, padrão ou biometria nas configurações do Android antes de visualizar os endereços MAC.",
+                "Set up a PIN, password, pattern, or biometrics in Android settings before viewing MAC addresses.",
+            ),
+            confirmLabel = AppLocale.tr("Abrir segurança", "Open security"),
+            dismissLabel = AppLocale.tr("Cancelar", "Cancel"),
+            icon = Icons.Rounded.Lock,
+            onConfirm = {
+                showNoScreenLockDialog = false
+                BiometricAuthHelper.openSecuritySettings(context)
+            },
+            onDismiss = { showNoScreenLockDialog = false },
+        )
+    }
     Card(
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -890,10 +948,13 @@ private fun ExtendedHardwareInfoCard(
                     info.flashType?.let { AppLocale.tr("Memória flash", "Flash memory") to it },
                     info.cobraVersion?.let { AppLocale.tr("Núcleo Cobra", "Cobra core") to it },
                     info.activeUserHome?.let { AppLocale.tr("Pasta de usuário ativa", "Active user folder") to it },
+                )
+                val macRows = listOfNotNull(
                     info.lanMac?.let { AppLocale.tr("MAC Ethernet", "Ethernet MAC") to it },
                     info.wlanMac?.let { AppLocale.tr("MAC Wi-Fi", "Wi-Fi MAC") to it },
                 )
-                if (rows.isEmpty()) {
+
+                if (rows.isEmpty() && macRows.isEmpty()) {
                     Text(
                         text = AppLocale.tr(
                             "Nenhum dado adicional retornado por esta versão do servidor.",
@@ -907,11 +968,111 @@ private fun ExtendedHardwareInfoCard(
                         if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         DeviceKeyValueRow(label = label, value = value)
                     }
+
+                    if (macRows.isNotEmpty()) {
+                        if (rows.isNotEmpty()) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                        if (macUnlocked) {
+                            macRows.forEachIndexed { index, (label, value) ->
+                                if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                DeviceKeyValueRow(
+                                    label = label,
+                                    value = value,
+                                    trailingContent = {
+                                        IconButton(
+                                            onClick = {
+                                                BiometricAuthHelper.copySensitiveToClipboard(
+                                                    context = context,
+                                                    label = label,
+                                                    value = value,
+                                                )
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar(
+                                                        AppLocale.tr(
+                                                            "$label copiado com proteção.",
+                                                            "$label copied with protection.",
+                                                        ),
+                                                    )
+                                                }
+                                            },
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ContentCopy,
+                                                contentDescription = AppLocale.tr("Copiar $label", "Copy $label"),
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    },
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { macUnlocked = false },
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = MdSpacing.md, vertical = MdSpacing.sm)
+                                    .heightIn(min = MdSpacing.minTouchTarget),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(MdSpacing.xs))
+                                Text(AppLocale.tr("Ocultar endereços MAC", "Hide MAC addresses"))
+                            }
+                        } else {
+                            macRows.forEachIndexed { index, (label, _) ->
+                                if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                DeviceKeyValueRow(
+                                    label = label,
+                                    value = AppLocale.tr(
+                                        "Protegido por autenticação biométrica",
+                                        "Protected by biometric authentication",
+                                    ),
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    BiometricAuthHelper.authenticate(
+                                        context = context,
+                                        title = AppLocale.tr("Autenticar para ver endereços MAC", "Authenticate to view MAC addresses"),
+                                        subtitle = AppLocale.tr(
+                                            "Use sua biometria ou credenciais do dispositivo para desbloquear.",
+                                            "Use your biometrics or device credentials to unlock.",
+                                        ),
+                                        onSuccess = { macUnlocked = true },
+                                        onNoScreenLock = { showNoScreenLockDialog = true },
+                                        onError = { message ->
+                                            scope.launch { snackbarHostState.showSnackbar(message) }
+                                        },
+                                    )
+                                },
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = MdSpacing.md, vertical = MdSpacing.sm)
+                                    .heightIn(min = MdSpacing.minTouchTarget),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(MdSpacing.xs))
+                                Text(AppLocale.tr("Desbloquear endereços MAC", "Unlock MAC addresses"))
+                            }
+                        }
+                    }
                 }
             }
 
             FilledTonalButton(
-                onClick = onLoad,
+                onClick = {
+                    macUnlocked = false
+                    onLoad()
+                },
                 enabled = isOnline && !isLoading,
                 shapes = ButtonDefaults.shapes(),
                 modifier = Modifier
@@ -1058,47 +1219,76 @@ private fun DeviceKeyValueRow(
     label: String,
     value: String,
     horizontalPadding: Dp = 0.dp,
+    trailingContent: (@Composable () -> Unit)? = null,
 ) {
-    val stackVertically = value.contains('\n') || value.length > 22
-    if (stackVertically) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = horizontalPadding, vertical = MdSpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    } else {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = horizontalPadding, vertical = MdSpacing.sm),
-            horizontalArrangement = Arrangement.spacedBy(MdSpacing.md),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.End,
-                modifier = Modifier.weight(1f),
-            )
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalPadding, vertical = MdSpacing.sm),
+    ) {
+        val stackVertically = value.contains('\n') ||
+            value.length > 20 ||
+            maxWidth < 330.dp ||
+            fontScale >= 1.2f ||
+            (label.length + value.length > 34)
+        if (stackVertically) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = value,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (trailingContent != null) {
+                        trailingContent()
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MdSpacing.md),
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(MdSpacing.xs),
+                ) {
+                    Text(
+                        text = value,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.End,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (trailingContent != null) {
+                        trailingContent()
+                    }
+                }
+            }
         }
     }
 }

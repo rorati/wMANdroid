@@ -71,6 +71,7 @@ class DataStoreConsolePreferences(context: Context) : ConsolePreferences {
                 defaultDownloadTreeUri = p[KEY_DOWNLOAD_TREE_URI]?.takeIf { it.isNotBlank() },
                 transferHistory = decodeList(transferListSerializer, p[KEY_TRANSFER_HISTORY])
                     .sortedByDescending { it.updatedAtMs },
+                autoCheckAppUpdates = p[KEY_AUTO_CHECK_APP_UPDATES] ?: true,
             )
         }
 
@@ -176,6 +177,10 @@ class DataStoreConsolePreferences(context: Context) : ConsolePreferences {
         store.edit { it[KEY_NOTIFY_CONSOLE_ON_CONNECT] = enabled }
     }
 
+    suspend fun setAutoCheckAppUpdates(enabled: Boolean) {
+        store.edit { it[KEY_AUTO_CHECK_APP_UPDATES] = enabled }
+    }
+
     override suspend fun setDefaultDownloadTreeUri(uri: String?) {
         store.edit { p ->
             if (uri.isNullOrBlank()) p.remove(KEY_DOWNLOAD_TREE_URI) else p[KEY_DOWNLOAD_TREE_URI] = uri
@@ -238,5 +243,6 @@ class DataStoreConsolePreferences(context: Context) : ConsolePreferences {
         val KEY_NOTIFY_CONSOLE_ON_CONNECT = booleanPreferencesKey("notify_console_on_connect")
         val KEY_DOWNLOAD_TREE_URI = stringPreferencesKey("default_download_tree_uri")
         val KEY_TRANSFER_HISTORY = stringPreferencesKey("transfer_history_json")
+        val KEY_AUTO_CHECK_APP_UPDATES = booleanPreferencesKey("auto_check_app_updates")
     }
 }

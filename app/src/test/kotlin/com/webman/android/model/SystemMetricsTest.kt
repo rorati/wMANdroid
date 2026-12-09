@@ -1,12 +1,27 @@
 package com.webman.android.model
 
+import com.webman.android.ui.i18n.AppLocale
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 class SystemMetricsTest {
+    private var previousLanguage = AppLanguage.SYSTEM
+
+    @Before
+    fun setPortugueseLanguage() {
+        previousLanguage = AppLocale.currentLanguage
+        AppLocale.currentLanguage = AppLanguage.PT_BR
+    }
+
+    @After
+    fun restoreLanguage() {
+        AppLocale.currentLanguage = previousLanguage
+    }
 
     @Test
     fun computesStoragePercentageFromRealDataAndHandlesMissingTotals() {

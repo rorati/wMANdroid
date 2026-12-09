@@ -1,9 +1,13 @@
 package com.webman.android.ui.screens.functions
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FiniteAnimationSpec
@@ -46,6 +50,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Home
@@ -65,6 +70,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LoadingIndicator
@@ -83,6 +89,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -111,8 +118,14 @@ import com.webman.android.ui.theme.MdSpacing
 import com.webman.android.ui.theme.WebmanMotion
 import com.webman.android.ui.theme.expressivePressScale
 import com.webman.android.ui.theme.rememberReducedMotion
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -122,9 +135,60 @@ fun VpadScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = LocalSnackbarHostState.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val reducedMotion = rememberReducedMotion()
     LaunchedEffect(viewModel) {
         viewModel.snackbarMessages.collect { snackbarHostState.showSnackbar(it) }
+    }
+
+    val screenshotFolderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        }
+        scope.launch {
+            viewModel.beginFullScreenshotCapture()
+            val captureResult = viewModel.captureFullXmbScreenshotBytes()
+            val bmpBytes = captureResult.getOrElse { err ->
+                viewModel.failFullScreenshotSave(
+                    err.message ?: AppLocale.tr(
+                        "Não foi possível capturar a tela do XMB.",
+                        "Could not capture the XMB screen.",
+                    ),
+                )
+                return@launch
+            }
+            viewModel.updateFullScreenshotProgress(
+                AppLocale.tr("Gravando imagem BMP na pasta escolhida...", "Saving BMP image to selected folder..."),
+            )
+            val writeResult = withContext(Dispatchers.IO) {
+                writeBmpToTree(context, treeUri, bmpBytes)
+            }
+            writeResult.fold(
+                onSuccess = { saved ->
+                    viewModel.completeFullScreenshotSave(
+                        AppLocale.tr(
+                            "Captura salva como ${saved.fileName} em ${saved.folderLabel}.",
+                            "Screenshot saved as ${saved.fileName} in ${saved.folderLabel}.",
+                        ),
+                    )
+                },
+                onFailure = { err ->
+                    viewModel.failFullScreenshotSave(
+                        err.message ?: AppLocale.tr(
+                            "Falha ao gravar a captura de tela na pasta selecionada.",
+                            "Failed to write screenshot to the selected folder.",
+                        ),
+                    )
+                },
+            )
+        }
     }
 
     val livePreviewBitmap by produceState<ImageBitmap?>(initialValue = null, uiState.screenshotPreview, uiState.xmbLivePreviewEnabled) {
@@ -279,6 +343,66 @@ fun VpadScreen(
                                     Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                                 }
                             }
+                        }
+
+                        HorizontalDivider()
+
+                        val fullCaptureReason = when {
+                            uiState.activeProfile == null -> AppLocale.tr("Selecione um console para capturar a tela.", "Select a console to capture the screen.")
+                            !uiState.isOnline -> AppLocale.tr("Disponível quando o console estiver online.", "Available when console is online.")
+                            uiState.isLite -> AppLocale.tr("Disponível apenas na edição Full do webMAN MOD.", "Only available in webMAN MOD Full edition.")
+                            else -> null
+                        }
+                        FilledTonalButton(
+                            onClick = { screenshotFolderPicker.launch(null) },
+                            enabled = fullCaptureReason == null && !uiState.isSavingFullScreenshot,
+                            shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = MdSpacing.minTouchTarget),
+                        ) {
+                            if (uiState.isSavingFullScreenshot) {
+                                LoadingIndicator(modifier = Modifier.size(18.dp))
+                            } else {
+                                Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(modifier = Modifier.width(MdSpacing.xs))
+                            Text(
+                                text = AppLocale.tr("Capturar tela", "Capture screen"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (uiState.isSavingFullScreenshot) {
+                            LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        if (fullCaptureReason != null) {
+                            Text(
+                                text = fullCaptureReason,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        } else {
+                            Text(
+                                text = AppLocale.tr(
+                                    "Solicita captura BMP completa no menu principal (XMB) e salva na pasta escolhida.",
+                                    "Requests full BMP capture on main menu (XMB) and saves to the chosen folder.",
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        uiState.fullScreenshotStatus?.let { statusMsg ->
+                            Text(
+                                text = statusMsg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        uiState.fullScreenshotError?.let { err ->
+                            Text(
+                                text = err,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
                         }
                     }
                 }
@@ -559,6 +683,83 @@ fun VpadScreen(
             }
         }
     }
+}
+
+private data class SavedScreenshotInfo(
+    val fileName: String,
+    val folderLabel: String,
+)
+
+private fun writeBmpToTree(
+    context: Context,
+    treeUri: Uri,
+    bmpBytes: ByteArray,
+): Result<SavedScreenshotInfo> {
+    val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+    val fileName = "wMANdroid_xmb_$stamp.bmp"
+    var createdDocUri: Uri? = null
+    return try {
+        val parentDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+        val folderLabel = resolveTreeFolderDisplayName(context, parentDocUri, parentDocId)
+        val docUri = DocumentsContract.createDocument(
+            context.contentResolver,
+            parentDocUri,
+            "image/bmp",
+            fileName,
+        ) ?: throw IOException(
+            AppLocale.tr(
+                "Não foi possível criar o arquivo na pasta escolhida.",
+                "Could not create the file in the selected folder.",
+            ),
+        )
+        createdDocUri = docUri
+        val output = context.contentResolver.openOutputStream(docUri)
+            ?: throw IOException(
+                AppLocale.tr(
+                    "Não foi possível abrir o arquivo para gravação.",
+                    "Could not open the file for writing.",
+                ),
+            )
+        output.use { stream ->
+            stream.write(bmpBytes)
+            stream.flush()
+        }
+        Result.success(SavedScreenshotInfo(fileName = fileName, folderLabel = folderLabel))
+    } catch (c: CancellationException) {
+        createdDocUri?.let { runCatching { DocumentsContract.deleteDocument(context.contentResolver, it) } }
+        throw c
+    } catch (e: Exception) {
+        createdDocUri?.let { runCatching { DocumentsContract.deleteDocument(context.contentResolver, it) } }
+        Result.failure(e)
+    }
+}
+
+private fun resolveTreeFolderDisplayName(
+    context: Context,
+    parentDocUri: Uri,
+    parentDocId: String,
+): String {
+    runCatching {
+        context.contentResolver.query(
+            parentDocUri,
+            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                if (idx >= 0) {
+                    val name = cursor.getString(idx)?.trim()
+                    if (!name.isNullOrBlank()) return name
+                }
+            }
+        }
+    }
+    return parentDocId.substringAfter(':', parentDocId)
+        .substringAfterLast('/')
+        .ifBlank { AppLocale.tr("pasta selecionada", "selected folder") }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -1214,6 +1415,10 @@ fun WebmanHelpScreen(onNavigateBack: () -> Unit) {
                     AppLocale.tr("Envio de arquivos (FTP)", "File transfer (FTP)") to AppLocale.tr(
                         "O explorador de Arquivos envia arquivos via servidor FTP interno do webMAN MOD na porta 21, com no máximo uma transferência ativa por vez.",
                         "File Explorer sends files via webMAN MOD's internal FTP server on port 21, with at most one active transfer at a time."
+                    ),
+                    AppLocale.tr("Ajuda hospedada no console", "Console-hosted help") to AppLocale.tr(
+                        "Quando a página de ajuda do webMAN MOD está instalada no console, a opção Ajuda do webMAN MOD verifica a disponibilidade e a abre no navegador do celular.",
+                        "When the webMAN MOD help page is installed on the console, the webMAN MOD Help option verifies availability and opens it in your phone's browser.",
                     ),
                 )
                 items(topics, key = { it.first }) { (heading, body) ->

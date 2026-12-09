@@ -12,6 +12,7 @@ import com.webman.android.data.prefs.DataStoreConsolePreferences
 import com.webman.android.data.repository.HttpWebmanRepository
 import com.webman.android.data.repository.WebmanRepository
 import com.webman.android.data.transfer.TransferManager
+import com.webman.android.data.update.AppUpdateManager
 import com.webman.android.model.ConnectionState
 import com.webman.android.model.WebmanEdition
 import com.webman.android.model.connectionKey
@@ -21,9 +22,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
@@ -38,6 +44,7 @@ import java.util.concurrent.TimeUnit
 class AppContainer(context: Context) {
 
     private val appContext = context.applicationContext
+    val application: android.app.Application = context.applicationContext as android.app.Application
 
     val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -89,6 +96,12 @@ class AppContainer(context: Context) {
 
     val consolePreferences: ConsolePreferences = DataStoreConsolePreferences(appContext)
 
+    val appUpdateManager: AppUpdateManager = AppUpdateManager(
+        context = appContext,
+        httpClient = externalHttpClient,
+        scope = applicationScope,
+    )
+
     val ftpClient: WebmanFtpClient = WebmanFtpClient()
 
     val webmanRepository: WebmanRepository = HttpWebmanRepository(
@@ -108,6 +121,15 @@ class AppContainer(context: Context) {
         baseOkHttpClient = okHttpClient,
         ftpClient = ftpClient,
     )
+
+    val isPackageOperationActive: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    val hasActiveBackgroundWork: StateFlow<Boolean> = combine(
+        transferManager.hasActiveTransfers,
+        localPkgHttpServer.hasActiveSession,
+        isPackageOperationActive,
+    ) { hasTransfers, hasSession, hasOperation ->
+        hasTransfers || hasSession || hasOperation
+    }.stateIn(applicationScope, SharingStarted.Eagerly, false)
 
     init {
         applicationScope.launch {
@@ -175,6 +197,14 @@ class AppContainer(context: Context) {
             imageLoader.memoryCache?.clear()
             imageLoader.diskCache?.clear()
         }
+    }
+
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
+    fun evictCoverCacheForUrl(url: String) {
+        imageLoader.memoryCache?.let { cache ->
+            cache.keys.filter { it.key == url }.forEach { cache.remove(it) }
+        }
+        imageLoader.diskCache?.remove(url)
     }
 
     companion object {

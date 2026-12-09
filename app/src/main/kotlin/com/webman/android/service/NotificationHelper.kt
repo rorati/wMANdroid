@@ -8,17 +8,34 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toBitmap
 import com.webman.android.MainActivity
 import com.webman.android.R
 import com.webman.android.model.ConnectionState
 import com.webman.android.model.RemoteOverheatAlert
 import com.webman.android.model.WebmanPluginSettings
 import com.webman.android.ui.i18n.AppLocale
+
+internal enum class NotificationAction { SHUTDOWN, RESTART, INSERT_DISC, EJECT_DISC }
+
+internal fun resolveNotificationActions(connectionState: ConnectionState): List<NotificationAction> {
+    val status = (connectionState as? ConnectionState.Online)?.status ?: return emptyList()
+    return buildList {
+        add(NotificationAction.SHUTDOWN)
+        add(NotificationAction.RESTART)
+        when {
+            !status.isXmb || status.mountedGame != null -> add(NotificationAction.EJECT_DISC)
+            status.canInsertDisc -> add(NotificationAction.INSERT_DISC)
+        }
+    }
+}
 
 /** Canais e utilitários de notificação do wMANdroid. */
 object NotificationHelper {
@@ -27,6 +44,8 @@ object NotificationHelper {
     const val CHANNEL_OVERHEAT = "mandroid_overheat"
     const val NOTIFICATION_CONNECTION_ID = 1001
     const val NOTIFICATION_OVERHEAT_ID = 1002
+
+    private var cachedLargeIcon: Bitmap? = null
 
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
@@ -101,19 +120,36 @@ object NotificationHelper {
         consoleName: String,
         connectionState: ConnectionState,
         thermalMonitoringEnabled: Boolean = false,
+        consoleId: String? = null,
+        discActionFeedback: String? = null,
     ): Notification {
         ensureChannels(context)
         val statusText = connectionText(connectionState, thermalMonitoringEnabled)
-        return NotificationCompat.Builder(context, CHANNEL_CONNECTION)
-            .setSmallIcon(R.drawable.wmandroid_monochrome)
+        val expandedText = listOfNotNull(statusText, discActionFeedback).joinToString("\n")
+        val builder = NotificationCompat.Builder(context, CHANNEL_CONNECTION)
+            .setSmallIcon(R.drawable.ic_stat_wmandroid)
+            .setLargeIcon(largeIcon(context))
             .setContentTitle(consoleName.ifBlank { "wMANdroid" })
-            .setContentText(statusText)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(statusText))
+            .setContentText(discActionFeedback ?: statusText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(expandedText))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setContentIntent(temperaturesPendingIntent(context))
-            .build()
+        resolveNotificationActions(connectionState).forEach { action ->
+            val (label, intent) = when (action) {
+                NotificationAction.SHUTDOWN -> AppLocale.tr("Desligar", "Shut down") to
+                    powerPendingIntent(context, MainActivity.POWER_ACTION_SHUTDOWN, 2002)
+                NotificationAction.RESTART -> AppLocale.tr("Reiniciar", "Restart") to
+                    powerPendingIntent(context, MainActivity.POWER_ACTION_RESTART, 2003)
+                NotificationAction.INSERT_DISC -> AppLocale.tr("Inserir disco", "Insert disc") to
+                    discPendingIntent(context, ConsoleMonitorService.ACTION_INSERT_DISC, consoleId)
+                NotificationAction.EJECT_DISC -> AppLocale.tr("Ejetar disco", "Eject disc") to
+                    discPendingIntent(context, ConsoleMonitorService.ACTION_EJECT_DISC, consoleId)
+            }
+            builder.addAction(0, label, intent)
+        }
+        return builder.build()
     }
 
     fun showOverheatNotification(
@@ -150,7 +186,8 @@ object NotificationHelper {
             AppLocale.tr("Alerta de temperatura no console", "Console temperature warning")
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_OVERHEAT)
-            .setSmallIcon(R.drawable.wmandroid_monochrome)
+            .setSmallIcon(R.drawable.ic_stat_wmandroid)
+            .setLargeIcon(largeIcon(context))
             .setContentTitle(title)
             .setContentText(summary)
             .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
@@ -163,6 +200,36 @@ object NotificationHelper {
 
     fun cancelOverheatNotification(context: Context) {
         NotificationManagerCompat.from(context).cancel(NOTIFICATION_OVERHEAT_ID)
+    }
+
+    private fun largeIcon(context: Context): Bitmap? = cachedLargeIcon
+        ?: ContextCompat.getDrawable(context, R.mipmap.ic_wmandroid)?.toBitmap(128, 128)
+            ?.also { cachedLargeIcon = it }
+
+    private fun powerPendingIntent(context: Context, action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_PENDING_POWER_ACTION, action)
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun discPendingIntent(context: Context, command: String, consoleId: String?): PendingIntent {
+        val intent = Intent(context, ConsoleMonitorService::class.java).apply {
+            action = command
+            consoleId?.let { data = Uri.fromParts("wmandroid", it, null) }
+        }
+        return PendingIntent.getService(
+            context,
+            0,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE,
+        )
     }
 
     private fun temperaturesPendingIntent(context: Context): PendingIntent {

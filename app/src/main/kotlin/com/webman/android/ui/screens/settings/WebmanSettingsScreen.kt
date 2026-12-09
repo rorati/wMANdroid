@@ -1,10 +1,5 @@
 package com.webman.android.ui.screens.settings
 
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.Context
-import android.os.Build
-import android.os.PersistableBundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.AnimatedVisibility
@@ -104,6 +99,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -128,6 +124,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.webman.android.data.network.WebmanEndpoints
 import com.webman.android.data.parser.SetupFormParser
@@ -149,6 +147,9 @@ import com.webman.android.ui.i18n.AppLocale
 import com.webman.android.ui.i18n.localizedBody
 import com.webman.android.ui.i18n.localizedLabel
 import com.webman.android.ui.i18n.localizedTitle
+import com.webman.android.ui.security.BiometricAuthHelper
+import com.webman.android.ui.security.HideSensitiveOnBackgroundEffect
+import com.webman.android.ui.security.SecureScreenFlagEffect
 import com.webman.android.ui.theme.MdSpacing
 import com.webman.android.ui.theme.WebmanMotion
 import com.webman.android.ui.theme.rememberReducedMotion
@@ -583,23 +584,61 @@ private fun localizePresetLabel(preset: String): String {
     }
 }
 
-private fun copySensitiveValue(
-    context: Context,
-    label: String,
-    value: String,
-) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return
-    val clip = ClipData.newPlainText(label, value).apply {
-        val extras = PersistableBundle().apply {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-            } else {
-                putBoolean("android.content.extra.IS_SENSITIVE", true)
-            }
-        }
-        description.extras = extras
+@Composable
+internal fun rememberAuthenticateSensitiveAction(
+    owner: Any,
+    subtitle: String,
+    profileKey: String? = null,
+    onError: (String) -> Unit,
+): (() -> Unit) -> Unit {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val currentOnError by rememberUpdatedState(onError)
+    var showScreenLockDialog by remember(owner, profileKey) { mutableStateOf(false) }
+    val screenIsActive = remember(owner, profileKey, lifecycle) { mutableStateOf(true) }
+    val authenticationPending = remember(owner, profileKey, lifecycle) { mutableStateOf(false) }
+    DisposableEffect(screenIsActive) {
+        screenIsActive.value = true
+        onDispose { screenIsActive.value = false }
     }
-    clipboard.setPrimaryClip(clip)
+    if (showScreenLockDialog) {
+        WebmanExpressiveDialog(
+            title = AppLocale.tr("Configure um bloqueio de tela", "Set up a screen lock"),
+            message = AppLocale.tr(
+                "Para acessar dados sensíveis, configure um PIN, padrão ou senha no Android e tente novamente.",
+                "To access sensitive information, set up an Android PIN, pattern, or password and try again.",
+            ),
+            confirmLabel = AppLocale.tr("Abrir configurações", "Open settings"),
+            onConfirm = {
+                showScreenLockDialog = false
+                BiometricAuthHelper.openSecuritySettings(context)
+            },
+            onDismiss = { showScreenLockDialog = false },
+        )
+    }
+    return authenticate@{ onAuthenticated ->
+        if (authenticationPending.value) return@authenticate
+        authenticationPending.value = true
+        BiometricAuthHelper.authenticate(
+            context = context,
+            title = AppLocale.tr("Confirme sua identidade", "Confirm your identity"),
+            subtitle = subtitle,
+            onSuccess = {
+                authenticationPending.value = false
+                if (screenIsActive.value && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    onAuthenticated()
+                }
+            },
+            onNoScreenLock = {
+                authenticationPending.value = false
+                if (screenIsActive.value) showScreenLockDialog = true
+            },
+            onError = { message ->
+                authenticationPending.value = false
+                if (screenIsActive.value) currentOnError(message)
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -609,6 +648,7 @@ fun WebmanSettingsScreen(
     onEditActiveConsole: () -> Unit,
     onOpenConsoleSwitcher: () -> Unit,
     onOpenAppSettings: () -> Unit,
+    isActiveTab: Boolean = true,
     onEditConsoleFile: (String) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -617,6 +657,38 @@ fun WebmanSettingsScreen(
     val profileKey = uiState.activeProfile?.connectionKey()
     val coroutineScope = rememberCoroutineScope()
     val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+    val authenticate = rememberAuthenticateSensitiveAction(
+        owner = viewModel,
+        profileKey = profileKey,
+        subtitle = AppLocale.tr("Confirme sua identidade para acessar os dados do console.", "Confirm your identity to access console data."),
+        onError = { message -> coroutineScope.launch { snackbarHostState.showSnackbar(message) } },
+    )
+
+    SecureScreenFlagEffect(uiState.showSensitiveIds || uiState.showPassword)
+    HideSensitiveOnBackgroundEffect { viewModel.hideSensitiveFields() }
+
+    fun authenticateForCurrentProfile(action: () -> Unit) {
+        authenticate {
+            if (viewModel.uiState.value.activeProfile?.connectionKey() == profileKey) action()
+        }
+    }
+
+    fun copyAfterAuthentication(label: String, fieldNames: List<String>) {
+        authenticateForCurrentProfile {
+            val fields = viewModel.uiState.value.editedForm?.fields.orEmpty()
+            val value = fieldNames.joinToString("") { name ->
+                fields.firstOrNull { it.name.equals(name, ignoreCase = true) }?.value.orEmpty()
+            }
+            if (value.isNotBlank()) {
+                BiometricAuthHelper.copySensitiveToClipboard(context, label, value)
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar(
+                        AppLocale.tr("Copiado para a área de transferência.", "Copied to the clipboard."),
+                    )
+                }
+            }
+        }
+    }
 
     var expandedGroupNames by rememberSaveable {
         mutableStateOf(
@@ -635,7 +707,12 @@ fun WebmanSettingsScreen(
     var pendingSaveConfirm by remember(profileKey) { mutableStateOf<String?>(null) }
     var navigateBackAfterDiscard by remember { mutableStateOf(false) }
 
-    LaunchedEffect(profileKey) { viewModel.ensureLoaded() }
+    LaunchedEffect(profileKey, isActiveTab) {
+        if (isActiveTab) viewModel.ensureLoaded()
+    }
+    LaunchedEffect(isActiveTab) {
+        if (!isActiveTab) viewModel.onScreenLeft()
+    }
     DisposableEffect(viewModel) {
         onDispose(viewModel::onScreenLeft)
     }
@@ -653,7 +730,7 @@ fun WebmanSettingsScreen(
         }
     }
 
-    BackHandler(enabled = uiState.hasAnyUnsavedChanges && pendingDiscardConfirm == null) {
+    BackHandler(enabled = uiState.hasAnyUnsavedChanges && pendingDiscardConfirm == null && isActiveTab) {
         pendingDiscardConfirm = PendingDiscardAction.BACK
     }
 
@@ -1053,7 +1130,7 @@ fun WebmanSettingsScreen(
 
                                                 SetupSectionGroup.IDPS_MEMORY -> {
                                                     val hasSensitiveIds = groupFields.any {
-                                                        it.name.lowercase() in setOf("vid1", "vid2", "vps1", "vps2")
+                                                        it.name.lowercase() in IDPS_MEMORY_FIELD_NAMES
                                                     } || form.hardwareIdpsPart1 != null || form.hardwarePsidPart1 != null
                                                     if (hasSensitiveIds) {
                                                         Row(
@@ -1068,7 +1145,10 @@ fun WebmanSettingsScreen(
                                                                 modifier = Modifier.weight(1f),
                                                             )
                                                             IconButton(
-                                                                onClick = viewModel::toggleShowSensitiveIds,
+                                                                onClick = {
+                                                                    if (uiState.showSensitiveIds) viewModel.toggleShowSensitiveIds()
+                                                                    else authenticateForCurrentProfile(viewModel::toggleShowSensitiveIds)
+                                                                },
                                                                 modifier = Modifier.size(MdSpacing.minTouchTarget),
                                                             ) {
                                                                 Icon(
@@ -1077,35 +1157,22 @@ fun WebmanSettingsScreen(
                                                                 )
                                                             }
                                                         }
-                                                        val idpsVal = buildString {
-                                                            append(form.fields.firstOrNull { it.name.equals("vID1", true) }?.value.orEmpty())
-                                                            append(form.fields.firstOrNull { it.name.equals("vID2", true) }?.value.orEmpty())
-                                                        }.trim()
-                                                        val psidVal = buildString {
-                                                            append(form.fields.firstOrNull { it.name.equals("vPS1", true) }?.value.orEmpty())
-                                                            append(form.fields.firstOrNull { it.name.equals("vPS2", true) }?.value.orEmpty())
-                                                        }.trim()
                                                         FlowRow(
                                                             horizontalArrangement = Arrangement.spacedBy(MdSpacing.xs),
                                                             verticalArrangement = Arrangement.spacedBy(MdSpacing.xs),
                                                         ) {
                                                             if (form.hardwareIdpsPart1 != null && form.hardwareIdpsPart2 != null) {
                                                                 OutlinedButton(
-                                                                    onClick = viewModel::fillHardwareIdps,
+                                                                    onClick = { authenticateForCurrentProfile(viewModel::fillHardwareIdps) },
                                                                     enabled = !uiState.isSaving,
                                                                     shapes = ButtonDefaults.shapes(),
                                                                 ) {
                                                                     Text(AppLocale.tr("Preencher IDPS EID0", "Use EID0 IDPS"))
                                                                 }
                                                             }
-                                                            if (idpsVal.isNotEmpty()) {
+                                                            if (form.fields.any { it.name.lowercase() in IDPS_VALUE_FIELD_NAMES && it.value.isNotBlank() }) {
                                                                 OutlinedButton(
-                                                                    onClick = {
-                                                                        copySensitiveValue(context, "IDPS", idpsVal)
-                                                                        coroutineScope.launch {
-                                                                            snackbarHostState.showSnackbar(AppLocale.tr("IDPS copiado (oculto em capturas)", "IDPS copied and hidden from clipboard previews"))
-                                                                        }
-                                                                    },
+                                                                    onClick = { copyAfterAuthentication("IDPS", IDPS_VALUE_FIELD_NAMES) },
                                                                     shapes = ButtonDefaults.shapes(),
                                                                 ) {
                                                                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1115,21 +1182,16 @@ fun WebmanSettingsScreen(
                                                             }
                                                             if (form.hardwarePsidPart1 != null && form.hardwarePsidPart2 != null) {
                                                                 OutlinedButton(
-                                                                    onClick = viewModel::fillHardwarePsid,
+                                                                    onClick = { authenticateForCurrentProfile(viewModel::fillHardwarePsid) },
                                                                     enabled = !uiState.isSaving,
                                                                     shapes = ButtonDefaults.shapes(),
                                                                 ) {
                                                                     Text(AppLocale.tr("Preencher PSID", "Use hardware PSID"))
                                                                 }
                                                             }
-                                                            if (psidVal.isNotEmpty()) {
+                                                            if (form.fields.any { it.name.lowercase() in PSID_VALUE_FIELD_NAMES && it.value.isNotBlank() }) {
                                                                 OutlinedButton(
-                                                                    onClick = {
-                                                                        copySensitiveValue(context, "PSID", psidVal)
-                                                                        coroutineScope.launch {
-                                                                            snackbarHostState.showSnackbar(AppLocale.tr("PSID copiado (oculto em capturas)", "PSID copied and hidden from clipboard previews"))
-                                                                        }
-                                                                    },
+                                                                    onClick = { copyAfterAuthentication("PSID", PSID_VALUE_FIELD_NAMES) },
                                                                     shapes = ButtonDefaults.shapes(),
                                                                 ) {
                                                                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1143,7 +1205,8 @@ fun WebmanSettingsScreen(
                                                 }
 
                                                 SetupSectionGroup.NETWORK -> {
-                                                    if (groupFields.any { it.name.equals("pwd", ignoreCase = true) }) {
+                                                    val passwordField = groupFields.firstOrNull { it.name.equals("pwd", ignoreCase = true) }
+                                                    if (passwordField != null) {
                                                         Row(
                                                             modifier = Modifier.fillMaxWidth(),
                                                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1155,8 +1218,26 @@ fun WebmanSettingsScreen(
                                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                                 modifier = Modifier.weight(1f),
                                                             )
+                                                            if (passwordField.value.isNotBlank()) {
+                                                                IconButton(
+                                                                    onClick = {
+                                                                        copyAfterAuthentication(
+                                                                            AppLocale.tr("Senha Admin", "Admin password"), listOf("pwd"),
+                                                                        )
+                                                                    },
+                                                                    modifier = Modifier.size(MdSpacing.minTouchTarget),
+                                                                ) {
+                                                                    Icon(
+                                                                        Icons.Rounded.ContentCopy,
+                                                                        contentDescription = AppLocale.tr("Copiar senha", "Copy password"),
+                                                                    )
+                                                                }
+                                                            }
                                                             IconButton(
-                                                                onClick = viewModel::toggleShowPassword,
+                                                                onClick = {
+                                                                    if (uiState.showPassword) viewModel.toggleShowPassword()
+                                                                    else authenticateForCurrentProfile(viewModel::toggleShowPassword)
+                                                                },
                                                                 modifier = Modifier.size(MdSpacing.minTouchTarget),
                                                             ) {
                                                                 Icon(
@@ -1219,7 +1300,7 @@ fun WebmanSettingsScreen(
                                                 }
                                                 val revealSensitive = when (lower) {
                                                     "pwd" -> uiState.showPassword
-                                                    "vid1", "vid2", "vps1", "vps2" -> uiState.showSensitiveIds
+                                                    in IDPS_MEMORY_FIELD_NAMES -> uiState.showSensitiveIds
                                                     else -> false
                                                 }
                                                 key(field.name, field.kind, field.orderIndex) {
@@ -1838,6 +1919,9 @@ private fun SetupFieldControl(
     val labelText = setupFieldLabel(field)
     val helperText = knownDescriptions[lower]?.localized()
     val containerMod = if (attenuated) Modifier.alpha(0.58f) else Modifier
+    val requiresAuthentication = lower == "pwd" || lower in IDPS_MEMORY_FIELD_NAMES
+    val hidden = requiresAuthentication && !showSensitive
+    if (hidden && field.kind != SetupFieldKind.TEXT && field.kind != SetupFieldKind.NUMBER) return
 
     when (field.kind) {
         SetupFieldKind.CHECKBOX -> {
@@ -1953,23 +2037,35 @@ private fun SetupFieldControl(
         }
 
         SetupFieldKind.TEXT, SetupFieldKind.NUMBER -> {
-            val mask = field.isSensitive && !showSensitive
+            val sensitive = field.isSensitive || requiresAuthentication
+            val displayedInput = when {
+                !hidden -> field.value
+                field.value.isNotEmpty() -> "••••••••"
+                else -> ""
+            }
             val useNumberKeyboard = field.kind == SetupFieldKind.NUMBER || lower in NUMBER_KEYBOARD_FIELDS
             OutlinedTextField(
-                value = field.value,
-                onValueChange = onValueChange,
+                value = displayedInput,
+                onValueChange = { if (!hidden) onValueChange(it) },
                 label = { Text(labelText) },
-                supportingText = helperText?.let { { Text(it) } },
+                supportingText = when {
+                    requiresAuthentication && showSensitive && field.value.isNotEmpty() -> {
+                        { Text(field.value) }
+                    }
+                    helperText != null -> { { Text(helperText) } }
+                    else -> null
+                },
                 enabled = enabled,
+                readOnly = hidden,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = when {
-                        field.isSensitive -> KeyboardType.Password
+                        sensitive -> KeyboardType.Password
                         useNumberKeyboard -> KeyboardType.Number
                         else -> KeyboardType.Text
                     },
                 ),
-                visualTransformation = if (mask) PasswordVisualTransformation() else VisualTransformation.None,
+                visualTransformation = if (sensitive) PasswordVisualTransformation() else VisualTransformation.None,
                 modifier = containerMod.fillMaxWidth(),
             )
         }
@@ -2338,7 +2434,9 @@ private val SYSTEM_FIELD_NAMES = OVERCLOCK_FIELD_NAMES + setOf(
     "fp", "mc", "usr", "uacc", "spp", "shh", "bdr", "dvr", "vif", "auf", "hm", "hurl", "pm", "up", "qr", "wp", "lx", "nss", "nsp",
 )
 
-private val IDPS_MEMORY_FIELD_NAMES = setOf("id1", "vid1", "vid2", "id2", "vps1", "vps2")
+private val IDPS_VALUE_FIELD_NAMES = listOf("vid1", "vid2")
+private val PSID_VALUE_FIELD_NAMES = listOf("vps1", "vps2")
+private val IDPS_MEMORY_FIELD_NAMES = setOf("id1", "id2") + IDPS_VALUE_FIELD_NAMES + PSID_VALUE_FIELD_NAMES
 
 private val COMBO_FIELD_NAMES = setOf(
     "xp", "vs", "gm", "fps", "adm", "pfs", "pss", "ppv", "pnx", "umt", "pgd", "pxr", "vrc",

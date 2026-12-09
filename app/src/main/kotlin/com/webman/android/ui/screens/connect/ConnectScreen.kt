@@ -58,7 +58,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,9 +73,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.webman.android.ui.components.LocalSnackbarHostState
 import com.webman.android.ui.i18n.AppLocale
+import com.webman.android.ui.screens.settings.rememberAuthenticateSensitiveAction
+import com.webman.android.ui.security.HideSensitiveOnBackgroundEffect
+import com.webman.android.ui.security.SecureScreenFlagEffect
 import com.webman.android.ui.theme.MdSpacing
 import com.webman.android.ui.theme.rememberReducedMotion
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -84,7 +90,17 @@ fun ConnectScreen(
     onCancel: (() -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    var passwordVisible by remember(viewModel) { mutableStateOf(false) }
+    val hasSavedAdminPassword = remember(viewModel) { uiState.isEditing && uiState.adminPassword.isNotBlank() }
+    val snackbar = LocalSnackbarHostState.current
+    val scope = rememberCoroutineScope()
+    val authenticate = rememberAuthenticateSensitiveAction(
+        owner = viewModel,
+        subtitle = AppLocale.tr("Confirme sua identidade para ver a senha salva.", "Confirm your identity to view the saved password."),
+        onError = { message -> scope.launch { snackbar.showSnackbar(message) } },
+    )
+    SecureScreenFlagEffect(uiState.showAdvanced && passwordVisible)
+    HideSensitiveOnBackgroundEffect { passwordVisible = false }
     val reducedMotion = rememberReducedMotion()
     val sizeSpec: FiniteAnimationSpec<IntSize> = MaterialTheme.motionScheme.defaultSpatialSpec()
     val chevronRotation by animateFloatAsState(
@@ -236,6 +252,7 @@ fun ConnectScreen(
                                 .heightIn(min = MdSpacing.minTouchTarget)
                                 .clip(MaterialTheme.shapes.small)
                                 .clickable(enabled = !uiState.isTesting) {
+                                    passwordVisible = false
                                     viewModel.onToggleAdvanced()
                                 }
                                 .padding(horizontal = MdSpacing.xs),
@@ -295,19 +312,32 @@ fun ConnectScreen(
                                     onValueChange = viewModel::onAdminPasswordChange,
                                     label = { Text(AppLocale.tr("Senha Admin (opcional)", "Admin Password (optional)")) },
                                     supportingText = {
-                                        Text(AppLocale.tr("Necessária apenas se o modo Admin do webMAN MOD estiver protegido por senha.", "Only needed if webMAN MOD Admin mode is password protected."))
+                                        if (hasSavedAdminPassword && passwordVisible) {
+                                            Text(uiState.adminPassword)
+                                        } else {
+                                            Text(AppLocale.tr("Necessária apenas se o modo Admin do webMAN MOD estiver protegido por senha.", "Only needed if webMAN MOD Admin mode is password protected."))
+                                        }
                                     },
                                     singleLine = true,
                                     enabled = !uiState.isTesting,
                                     shape = MaterialTheme.shapes.small,
-                                    visualTransformation = if (passwordVisible) {
+                                    visualTransformation = if (passwordVisible && !hasSavedAdminPassword) {
                                         VisualTransformation.None
                                     } else {
                                         PasswordVisualTransformation()
                                     },
                                     trailingIcon = {
                                         IconButton(
-                                            onClick = { passwordVisible = !passwordVisible },
+                                            enabled = !uiState.isTesting,
+                                            onClick = {
+                                                when {
+                                                    passwordVisible -> passwordVisible = false
+                                                    hasSavedAdminPassword -> authenticate {
+                                                        if (viewModel.uiState.value.showAdvanced) passwordVisible = true
+                                                    }
+                                                    else -> passwordVisible = true
+                                                }
+                                            },
                                             modifier = Modifier.size(MdSpacing.minTouchTarget),
                                         ) {
                                             Icon(

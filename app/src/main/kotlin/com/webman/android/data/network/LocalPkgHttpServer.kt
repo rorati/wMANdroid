@@ -10,6 +10,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -25,6 +28,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -38,6 +42,11 @@ class LocalPkgHttpServer(
     private val context: Context,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    private val sessionLock = Any()
+    private var activeSessionCount = 0
+    private val activeSession = MutableStateFlow(false)
+    val hasActiveSession: StateFlow<Boolean> = activeSession.asStateFlow()
+
 
     data class HostedPkgSession(
         val url: String,
@@ -96,20 +105,8 @@ class LocalPkgHttpServer(
         onProgress: (bytesServed: Long, totalBytes: Long) -> Unit,
         onComplete: () -> Unit,
         onError: (String) -> Unit,
-    ): HostedPkgSession? = withContext(Dispatchers.IO) {
-        val lanIp = findLocalLanIpv4(targetHost) ?: return@withContext null
-        val serverSocket = runCatching {
-            ServerSocket(0).apply { soTimeout = IDLE_TIMEOUT_MS }
-        }.getOrNull() ?: return@withContext null
-
-        val port = serverSocket.localPort
-        // URL ASCII minúscula e curta (<= 240 chars) para caber no limite de /install_ps3?url=
-        val url = "http://$lanIp:$port/pkg.pkg"
-        if (url.length > MAX_PKG_URL_LENGTH) {
-            runCatching { serverSocket.close() }
-            return@withContext null
-        }
-
+    ): HostedPkgSession? = withSessionContext {
+        val lanIp = findLocalLanIpv4(targetHost) ?: return@withSessionContext null
         val effectiveTotalBytes = if (totalBytes > 0L) {
             totalBytes
         } else {
@@ -120,14 +117,38 @@ class LocalPkgHttpServer(
             }.getOrNull() ?: totalBytes
         }
 
+        currentCoroutineContext().ensureActive()
+        val serverSocket = runCatching {
+            ServerSocket(0).apply { soTimeout = IDLE_TIMEOUT_MS }
+        }.getOrNull() ?: return@withSessionContext null
+
+        val port = serverSocket.localPort
+        // URL ASCII minúscula e curta (<= 240 chars) para caber no limite de /install_ps3?url=
+        val url = "http://$lanIp:$port/pkg.pkg"
+        if (url.length > MAX_PKG_URL_LENGTH) {
+            runCatching { serverSocket.close() }
+            return@withSessionContext null
+        }
+
         var job: Job? = null
         val activeClientRef = AtomicReference<Socket?>(null)
+        val closed = AtomicBoolean(false)
+        synchronized(sessionLock) {
+            activeSessionCount++
+            activeSession.value = true
+        }
         val closeSocketsOnly = {
-            activeClientRef.getAndSet(null)?.let { s ->
-                runCatching { s.setSoLinger(true, 0) }
-                runCatching { s.close() }
+            if (closed.compareAndSet(false, true)) {
+                runCatching { serverSocket.close() }
+                activeClientRef.getAndSet(null)?.let { s ->
+                    runCatching { s.setSoLinger(true, 0) }
+                    runCatching { s.close() }
+                }
+                synchronized(sessionLock) {
+                    activeSessionCount--
+                    activeSession.value = activeSessionCount > 0
+                }
             }
-            runCatching { serverSocket.close() }
             Unit
         }
         val closeAction = {
@@ -139,7 +160,7 @@ class LocalPkgHttpServer(
             var completedFullGet = false
             var timedOut = false
             try {
-                while (isActive && !completedFullGet && !serverSocket.isClosed) {
+                while (isActive && !completedFullGet && !closed.get()) {
                     val client = try {
                         serverSocket.accept()
                     } catch (_: SocketTimeoutException) {
@@ -147,6 +168,11 @@ class LocalPkgHttpServer(
                         break
                     }
                     activeClientRef.set(client)
+                    if (closed.get()) {
+                        activeClientRef.compareAndSet(client, null)
+                        client.close()
+                        break
+                    }
                     completedFullGet = try {
                         handleClient(
                             socket = client,
@@ -186,6 +212,16 @@ class LocalPkgHttpServer(
             totalBytes = effectiveTotalBytes,
             close = closeAction,
         )
+    }
+
+    private suspend fun withSessionContext(start: suspend () -> HostedPkgSession?): HostedPkgSession? {
+        var opened: HostedPkgSession? = null
+        return try {
+            withContext(ioDispatcher) { start().also { opened = it } }
+        } catch (cancelled: CancellationException) {
+            opened?.close?.invoke()
+            throw cancelled
+        }
     }
 
     private suspend fun handleClient(

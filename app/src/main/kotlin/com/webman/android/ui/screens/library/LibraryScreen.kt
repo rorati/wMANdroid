@@ -1,5 +1,6 @@
 package com.webman.android.ui.screens.library
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FiniteAnimationSpec
@@ -43,9 +44,11 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.DiscFull
 import androidx.compose.material.icons.rounded.Edit
@@ -53,6 +56,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -142,6 +146,8 @@ fun LibraryScreen(
     viewModel: LibraryViewModel,
     onOpenConsoleSwitcher: () -> Unit,
     onOpenAppSettings: () -> Unit,
+    isActiveTab: Boolean = true,
+    onOpenMyGames: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -154,8 +160,10 @@ fun LibraryScreen(
     var sfoKey by remember { mutableStateOf("TITLE") }
     var sfoOperator by remember { mutableStateOf("=") }
     var sfoValue by remember { mutableStateOf("") }
+    var showUpdateGameDialog by remember { mutableStateOf(false) }
     val reducedMotion = rememberReducedMotion()
     val placementSpec: FiniteAnimationSpec<IntOffset> = MaterialTheme.motionScheme.defaultSpatialSpec()
+    val backHandlerEnabled = uiState.isInMyGamesFolder && uiState.selectedGame == null && isActiveTab
 
     LaunchedEffect(viewModel) {
         viewModel.snackbarMessages.collect { message ->
@@ -163,11 +171,32 @@ fun LibraryScreen(
         }
     }
 
-    // Lazy loading: trigger loadGames when profile changes and library is empty
-    LaunchedEffect(key1 = uiState.activeProfile?.connectionKey()) {
-        if (uiState.activeProfile != null && uiState.allGames.isEmpty() && !uiState.isLoading) {
+    // Back handler for My Games folder
+    BackHandler(enabled = backHandlerEnabled) {
+        viewModel.exitMyGamesFolder()
+    }
+
+    // Lazy loading: trigger loadGames only when this tab is active and library is empty
+    LaunchedEffect(uiState.activeProfile?.connectionKey(), isActiveTab) {
+        if (isActiveTab && uiState.activeProfile != null && uiState.allGames.isEmpty() && !uiState.isLoading) {
             viewModel.ensureLoaded()
         }
+    }
+
+    val hasActiveFilters = uiState.searchQuery.isNotBlank() ||
+        uiState.selectedTab != LibraryTab.ALL ||
+        uiState.selectedPlatform != GamePlatform.ALL
+    val showingOnlyRoot = !uiState.isInMyGamesFolder && !hasActiveFilters
+    val showMyGamesCard = showingOnlyRoot && uiState.myGamesFolderGames.isNotEmpty()
+    val displayedGames = if (uiState.isInMyGamesFolder || hasActiveFilters) {
+        uiState.filteredGames
+    } else {
+        uiState.rootXmbGames
+    }
+    val displayedGroups = if (uiState.isInMyGamesFolder || hasActiveFilters) {
+        uiState.folderGroups
+    } else {
+        SystemMetrics.groupGamesByFolder(uiState.rootXmbGames)
     }
 
     Scaffold(
@@ -175,24 +204,45 @@ fun LibraryScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
+                navigationIcon = {
+                    if (uiState.isInMyGamesFolder) {
+                        IconButton(
+                            onClick = { viewModel.exitMyGamesFolder() },
+                            modifier = Modifier.size(MdSpacing.minTouchTarget),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = AppLocale.tr("Voltar", "Back"),
+                            )
+                        }
+                    }
+                },
                 title = {
                     Column {
                         Text(
-                            text = AppLocale.tr("Biblioteca", "Library"),
+                            text = if (uiState.isInMyGamesFolder) {
+                                AppLocale.tr("Meus Jogos", "My Games")
+                            } else {
+                                AppLocale.tr("Biblioteca", "Library")
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         if (uiState.activeProfile != null) {
-                            val countLabel = if (uiState.filteredGames.size == uiState.allGames.size) {
-                                AppLocale.tr(
-                                    "${uiState.allGames.size} itens",
-                                    "${uiState.allGames.size} items"
-                                )
+                            val totalScopeCount = if (uiState.isInMyGamesFolder) {
+                                uiState.myGamesFolderGames.size
                             } else {
-                                AppLocale.tr(
-                                    "${uiState.filteredGames.size} de ${uiState.allGames.size} itens",
-                                    "${uiState.filteredGames.size} of ${uiState.allGames.size} items"
-                                )
+                                uiState.allGames.size
+                            }
+                            val shownCount = if (uiState.isInMyGamesFolder || hasActiveFilters) {
+                                uiState.filteredGames.size
+                            } else {
+                                totalScopeCount
+                            }
+                            val countLabel = if (shownCount == totalScopeCount) {
+                                AppLocale.tr("$totalScopeCount itens", "$totalScopeCount items")
+                            } else {
+                                AppLocale.tr("$shownCount de $totalScopeCount itens", "$shownCount of $totalScopeCount items")
                             }
                             Text(
                                 text = countLabel,
@@ -411,8 +461,9 @@ fun LibraryScreen(
                 uiState.activeProfile == null -> "no_console"
                 uiState.isLoading && uiState.allGames.isEmpty() -> "loading"
                 uiState.errorMessage != null && uiState.allGames.isEmpty() -> "error"
-                uiState.allGames.isEmpty() -> "empty"
-                uiState.filteredGames.isEmpty() -> "empty_filter"
+                uiState.isInMyGamesFolder && uiState.myGamesFolderGames.isEmpty() -> "empty"
+                !uiState.isInMyGamesFolder && uiState.allGames.isEmpty() -> "empty"
+                (hasActiveFilters || uiState.isInMyGamesFolder) && uiState.filteredGames.isEmpty() -> "empty_filter"
                 uiState.organization == LibraryOrganization.BY_FOLDER && uiState.isGridView -> "folder_grid"
                 uiState.organization == LibraryOrganization.BY_FOLDER -> "folder_list"
                 uiState.isGridView -> "flat_grid"
@@ -566,7 +617,36 @@ fun LibraryScreen(
                             verticalArrangement = Arrangement.spacedBy(MdSpacing.sm),
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            uiState.folderGroups.forEach { group ->
+                            if (showMyGamesCard) {
+                                item(
+                                    key = "my_games_folder_card",
+                                    span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) },
+                                ) {
+                                    val itemMod = if (reducedMotion) Modifier else Modifier.animateItem(placementSpec = placementSpec)
+                                    MyGamesFolderCard(
+                                        count = uiState.myGamesFolderGames.size,
+                                        onClick = { viewModel.enterMyGamesFolder() },
+                                        modifier = itemMod,
+                                    )
+                                }
+                                if (displayedGroups.isEmpty()) {
+                                    item(
+                                        key = "only_my_games_note",
+                                        span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) },
+                                    ) {
+                                        Text(
+                                            text = AppLocale.tr(
+                                                "Nenhum aplicativo adicional instalado no XMB fora de Meus Jogos.",
+                                                "No additional XMB installed apps outside My Games.",
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(top = MdSpacing.xs),
+                                        )
+                                    }
+                                }
+                            }
+                            displayedGroups.forEach { group ->
                                 item(
                                     key = "folder:${group.folderKey}",
                                     span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) },
@@ -592,7 +672,30 @@ fun LibraryScreen(
                             contentPadding = PaddingValues(bottom = MdSpacing.md),
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            uiState.folderGroups.forEach { group ->
+                            if (showMyGamesCard) {
+                                item(key = "my_games_folder_card") {
+                                    val itemMod = if (reducedMotion) Modifier else Modifier.animateItem(placementSpec = placementSpec)
+                                    MyGamesFolderCard(
+                                        count = uiState.myGamesFolderGames.size,
+                                        onClick = { viewModel.enterMyGamesFolder() },
+                                        modifier = itemMod.padding(horizontal = MdSpacing.md, vertical = MdSpacing.sm),
+                                    )
+                                }
+                                if (displayedGroups.isEmpty()) {
+                                    item(key = "only_my_games_note") {
+                                        Text(
+                                            text = AppLocale.tr(
+                                                "Nenhum aplicativo adicional instalado no XMB fora de Meus Jogos.",
+                                                "No additional XMB installed apps outside My Games.",
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = MdSpacing.md, vertical = MdSpacing.xs),
+                                        )
+                                    }
+                                }
+                            }
+                            displayedGroups.forEach { group ->
                                 item(key = "folder:${group.folderKey}") {
                                     val itemMod = if (reducedMotion) Modifier else Modifier.animateItem(placementSpec = placementSpec)
                                     FolderSectionHeader(
@@ -623,7 +726,36 @@ fun LibraryScreen(
                             verticalArrangement = Arrangement.spacedBy(MdSpacing.sm),
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            items(items = uiState.filteredGames, key = { it.id }) { game ->
+                            if (showMyGamesCard) {
+                                item(
+                                    key = "my_games_folder_card",
+                                    span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) },
+                                ) {
+                                    val itemMod = if (reducedMotion) Modifier else Modifier.animateItem(placementSpec = placementSpec)
+                                    MyGamesFolderCard(
+                                        count = uiState.myGamesFolderGames.size,
+                                        onClick = { viewModel.enterMyGamesFolder() },
+                                        modifier = itemMod,
+                                    )
+                                }
+                                if (displayedGames.isEmpty()) {
+                                    item(
+                                        key = "only_my_games_note",
+                                        span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) },
+                                    ) {
+                                        Text(
+                                            text = AppLocale.tr(
+                                                "Nenhum aplicativo adicional instalado no XMB fora de Meus Jogos.",
+                                                "No additional XMB installed apps outside My Games.",
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(top = MdSpacing.xs),
+                                        )
+                                    }
+                                }
+                            }
+                            items(items = displayedGames, key = { it.id }) { game ->
                                 val itemMod = if (reducedMotion) Modifier else Modifier.animateItem(placementSpec = placementSpec)
                                 GameGridCard(
                                     game = game,
@@ -640,7 +772,30 @@ fun LibraryScreen(
                             contentPadding = PaddingValues(bottom = MdSpacing.md),
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            items(items = uiState.filteredGames, key = { it.id }) { game ->
+                            if (showMyGamesCard) {
+                                item(key = "my_games_folder_card") {
+                                    val itemMod = if (reducedMotion) Modifier else Modifier.animateItem(placementSpec = placementSpec)
+                                    MyGamesFolderCard(
+                                        count = uiState.myGamesFolderGames.size,
+                                        onClick = { viewModel.enterMyGamesFolder() },
+                                        modifier = itemMod.padding(horizontal = MdSpacing.md, vertical = MdSpacing.sm),
+                                    )
+                                }
+                                if (displayedGames.isEmpty()) {
+                                    item(key = "only_my_games_note") {
+                                        Text(
+                                            text = AppLocale.tr(
+                                                "Nenhum aplicativo adicional instalado no XMB fora de Meus Jogos.",
+                                                "No additional XMB installed apps outside My Games.",
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = MdSpacing.md, vertical = MdSpacing.xs),
+                                        )
+                                    }
+                                }
+                            }
+                            items(items = displayedGames, key = { it.id }) { game ->
                                 val itemMod = if (reducedMotion) Modifier else Modifier.animateItem(placementSpec = placementSpec)
                                 GameListRow(
                                     game = game,
@@ -806,6 +961,7 @@ fun LibraryScreen(
                 activeProfile = uiState.activeProfile,
                 isActionRunning = uiState.isActionRunning,
                 isLiteEdition = uiState.isLiteEdition,
+                isUpdatingSelectedGame = uiState.isUpdatingSelectedGame,
                 reducedMotion = reducedMotion,
                 onMount = { viewModel.mountGame(selectedGame, autoPlay = false) },
                 onMountAndPlay = { viewModel.mountGame(selectedGame, autoPlay = true) },
@@ -824,6 +980,7 @@ fun LibraryScreen(
                 onPs2DiscSwap = { viewModel.mountPs2DiscSwap(selectedGame) },
                 onLaunchXmbGame = { viewModel.launchXmbGame(selectedGame) },
                 onUnmount = viewModel::unmountGame,
+                onUpdateGame = { showUpdateGameDialog = true },
             )
         }
     }
@@ -991,6 +1148,26 @@ fun LibraryScreen(
             )
         }
     }
+
+    if (showUpdateGameDialog) {
+        val game = uiState.selectedGame
+        WebmanExpressiveDialog(
+            title = AppLocale.tr("Atualizar jogo", "Update game"),
+            message = AppLocale.tr(
+                "O webMAN MOD não baixa patches ou atualizações oficiais de jogos.\n\nEsta ação reescaneará o catálogo no console, atualizará os metadados encontrados para \"${game?.title ?: ""}\" e recarregará a capa no wMANdroid.",
+                "webMAN MOD does not download official game patches or updates.\n\nThis action will rescan the catalog on the console, update metadata found for \"${game?.title ?: ""}\", and reload the cover in wMANdroid.",
+            ),
+            confirmLabel = AppLocale.tr("Atualizar", "Update"),
+            dismissLabel = AppLocale.tr("Cancelar", "Cancel"),
+            icon = Icons.Rounded.Refresh,
+            confirmEnabled = !uiState.isUpdatingSelectedGame,
+            onConfirm = {
+                showUpdateGameDialog = false
+                viewModel.updateSelectedGame()
+            },
+            onDismiss = { showUpdateGameDialog = false },
+        )
+    }
 }
 
 @Composable
@@ -1123,6 +1300,7 @@ private fun GameDetailsSheetContent(
     activeProfile: Ps3Profile?,
     isActionRunning: Boolean,
     isLiteEdition: Boolean,
+    isUpdatingSelectedGame: Boolean = false,
     reducedMotion: Boolean = false,
     onMount: () -> Unit,
     onMountAndPlay: () -> Unit,
@@ -1133,6 +1311,7 @@ private fun GameDetailsSheetContent(
     onPs2DiscSwap: () -> Unit,
     onLaunchXmbGame: () -> Unit = {},
     onUnmount: () -> Unit,
+    onUpdateGame: () -> Unit = {},
 ) {
     val isXmbGame = game.isXmbInstalled || game.platform == GamePlatform.XMB
     var showAdvancedOptions by remember(game.id) { mutableStateOf(false) }
@@ -1448,6 +1627,73 @@ private fun GameDetailsSheetContent(
                     }
                 }
             }
+            FilledTonalButton(
+                onClick = onUpdateGame,
+                enabled = !isActionRunning && !isUpdatingSelectedGame,
+                shapes = ButtonDefaults.shapes(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = MdSpacing.minTouchTarget),
+            ) {
+                if (isUpdatingSelectedGame) {
+                    LoadingIndicator(modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(MdSpacing.sm))
+                    Text(AppLocale.tr("Atualizando...", "Updating..."))
+                } else {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(MdSpacing.xs))
+                    Text(AppLocale.tr("Atualizar jogo", "Update game"))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MyGamesFolderCard(
+    count: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Card(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .expressivePressScale(interactionSource),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = MdSpacing.minTouchTarget)
+                .padding(horizontal = MdSpacing.md, vertical = MdSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MdSpacing.md),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.FolderOpen,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(24.dp),
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = AppLocale.tr("Meus Jogos", "My Games"),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    text = AppLocale.tr(
+                        "$count títulos na Biblioteca",
+                        "$count titles in Library",
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
         }
     }
 }

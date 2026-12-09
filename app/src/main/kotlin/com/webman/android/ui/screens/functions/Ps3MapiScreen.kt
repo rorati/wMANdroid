@@ -1,11 +1,5 @@
 package com.webman.android.ui.screens.functions
 
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
-import android.content.Context
-import android.os.Build
-import android.os.PersistableBundle
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.foundation.layout.Arrangement
@@ -73,6 +67,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,8 +87,13 @@ import com.webman.android.ui.components.LocalSnackbarHostState
 import com.webman.android.ui.components.OfflineBanner
 import com.webman.android.ui.components.WebmanExpressiveDialog
 import com.webman.android.ui.i18n.AppLocale
+import com.webman.android.ui.security.BiometricAuthHelper
+import com.webman.android.ui.security.BiometricAuthHelper.DeviceSecurityStatus
+import com.webman.android.ui.security.HideSensitiveOnBackgroundEffect
+import com.webman.android.ui.security.SecureScreenFlagEffect
 import com.webman.android.ui.theme.MdSpacing
 import com.webman.android.ui.theme.rememberReducedMotion
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -103,9 +103,44 @@ fun Ps3MapiScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = LocalSnackbarHostState.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     val profileKey = uiState.activeProfile?.connectionKey()
     val canMapi = uiState.isOnline && !uiState.isLite
+
+    var revealIdpsPsid by remember(profileKey) { mutableStateOf(false) }
+    var revealKlic by remember(profileKey) { mutableStateOf(false) }
+    var showNoScreenLockDialog by remember { mutableStateOf(false) }
+
+    SecureScreenFlagEffect(enabled = revealIdpsPsid || revealKlic)
+    HideSensitiveOnBackgroundEffect {
+        revealIdpsPsid = false
+        revealKlic = false
+    }
+
+    fun requestSensitiveAuth(
+        title: String,
+        subtitle: String,
+        onAuthorized: () -> Unit,
+    ) {
+        if (BiometricAuthHelper.checkDeviceSecurity(context) == DeviceSecurityStatus.NO_SCREEN_LOCK) {
+            showNoScreenLockDialog = true
+            return
+        }
+        BiometricAuthHelper.authenticate(
+            context = context,
+            title = title,
+            subtitle = subtitle,
+            onSuccess = onAuthorized,
+            onNoScreenLock = { showNoScreenLockDialog = true },
+            onError = { errMsg ->
+                if (errMsg.isNotBlank()) {
+                    scope.launch { snackbarHostState.showSnackbar(errMsg) }
+                }
+            },
+        )
+    }
 
     LaunchedEffect(profileKey, uiState.isOnline, uiState.isLite) {
         if (canMapi) {
@@ -238,6 +273,56 @@ fun Ps3MapiScreen(
                         canMapi = canMapi,
                         uiState = uiState,
                         viewModel = viewModel,
+                        revealIdpsPsid = revealIdpsPsid,
+                        onToggleReveal = {
+                            if (revealIdpsPsid) {
+                                revealIdpsPsid = false
+                            } else {
+                                requestSensitiveAuth(
+                                    title = AppLocale.tr("Autenticar acesso ao IDPS / PSID", "Authenticate IDPS / PSID access"),
+                                    subtitle = AppLocale.tr(
+                                        "Confirme sua identidade para revelar os identificadores do console.",
+                                        "Confirm your identity to reveal console identifiers.",
+                                    ),
+                                ) {
+                                    revealIdpsPsid = true
+                                }
+                            }
+                        },
+                        onCopyBackup = { pair ->
+                            requestSensitiveAuth(
+                                title = AppLocale.tr("Autenticar cópia de IDPS / PSID", "Authenticate IDPS / PSID copy"),
+                                subtitle = AppLocale.tr(
+                                    "Confirme sua identidade para copiar os identificadores do console.",
+                                    "Confirm your identity to copy console identifiers.",
+                                ),
+                            ) {
+                                BiometricAuthHelper.copySensitiveToClipboard(
+                                    context = context,
+                                    label = AppLocale.tr("Backup IDPS/PSID", "Backup IDPS/PSID"),
+                                    value = "IDPS=${pair.first}\nPSID=${pair.second}",
+                                )
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        AppLocale.tr(
+                                            "Backup IDPS/PSID copiado para a área de transferência.",
+                                            "IDPS/PSID backup copied to clipboard.",
+                                        ),
+                                    )
+                                }
+                            }
+                        },
+                        onShowIdpsOnTv = {
+                            requestSensitiveAuth(
+                                title = AppLocale.tr("Autenticar exibição na TV", "Authenticate TV display"),
+                                subtitle = AppLocale.tr(
+                                    "Confirme sua identidade para exibir o IDPS na tela da TV.",
+                                    "Confirm your identity to show IDPS on the TV screen.",
+                                ),
+                            ) {
+                                viewModel.showIdpsOnTv()
+                            }
+                        },
                         reducedMotion = reducedMotion,
                         sizeSpec = sizeSpec,
                         modifier = itemMod,
@@ -289,6 +374,61 @@ fun Ps3MapiScreen(
                         canMapi = canMapi,
                         uiState = uiState,
                         viewModel = viewModel,
+                        revealKlic = revealKlic,
+                        onToggleRevealKlic = {
+                            if (revealKlic) {
+                                revealKlic = false
+                            } else {
+                                requestSensitiveAuth(
+                                    title = AppLocale.tr("Autenticar acesso ao KLIC", "Authenticate KLIC access"),
+                                    subtitle = AppLocale.tr(
+                                        "Confirme sua identidade para revelar chaves e logs KLIC.",
+                                        "Confirm your identity to reveal KLIC keys and logs.",
+                                    ),
+                                ) {
+                                    revealKlic = true
+                                }
+                            }
+                        },
+                        onCopyKlic = { keyHex ->
+                            requestSensitiveAuth(
+                                title = AppLocale.tr("Autenticar cópia da chave KLIC", "Authenticate KLIC key copy"),
+                                subtitle = AppLocale.tr(
+                                    "Confirme sua identidade para copiar a chave KLIC.",
+                                    "Confirm your identity to copy the KLIC key.",
+                                ),
+                            ) {
+                                BiometricAuthHelper.copySensitiveToClipboard(
+                                    context = context,
+                                    label = "KLIC",
+                                    value = keyHex,
+                                )
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        AppLocale.tr(
+                                            "Chave KLIC copiada para a área de transferência.",
+                                            "KLIC key copied to clipboard.",
+                                        ),
+                                    )
+                                }
+                            }
+                        },
+                        onReadKlicLog = {
+                            if (revealKlic) {
+                                viewModel.readKlicLog()
+                            } else {
+                                requestSensitiveAuth(
+                                    title = AppLocale.tr("Autenticar leitura do log KLIC", "Authenticate KLIC log reading"),
+                                    subtitle = AppLocale.tr(
+                                        "Confirme sua identidade para ler e exibir o log KLIC.",
+                                        "Confirm your identity to read and display the KLIC log.",
+                                    ),
+                                ) {
+                                    revealKlic = true
+                                    viewModel.readKlicLog()
+                                }
+                            }
+                        },
                         reducedMotion = reducedMotion,
                         sizeSpec = sizeSpec,
                         modifier = itemMod,
@@ -296,6 +436,24 @@ fun Ps3MapiScreen(
                 }
             }
         }
+    }
+
+    if (showNoScreenLockDialog) {
+        WebmanExpressiveDialog(
+            title = AppLocale.tr("Bloqueio de tela necessário", "Screen lock required"),
+            message = AppLocale.tr(
+                "Para proteger identificadores do console (IDPS/PSID) e chaves KLIC, configure um bloqueio de tela (PIN, padrão, senha ou biometria) nas configurações de segurança do Android. Os dados permanecem ocultos sem proteção ativa.",
+                "To protect console identifiers (IDPS/PSID) and KLIC keys, set up a screen lock (PIN, pattern, password, or biometrics) in Android security settings. Sensitive data remains hidden without active protection.",
+            ),
+            confirmLabel = AppLocale.tr("Configurar bloqueio", "Set up lock"),
+            dismissLabel = AppLocale.tr("Fechar", "Close"),
+            icon = Icons.Rounded.Lock,
+            onConfirm = {
+                showNoScreenLockDialog = false
+                BiometricAuthHelper.openSecuritySettings(context)
+            },
+            onDismiss = { showNoScreenLockDialog = false },
+        )
     }
 }
 
@@ -1010,12 +1168,14 @@ private fun Ps3MapiIdpsCard(
     canMapi: Boolean,
     uiState: FunctionsUiState,
     viewModel: FunctionsViewModel,
+    revealIdpsPsid: Boolean,
+    onToggleReveal: () -> Unit,
+    onCopyBackup: (Pair<String, String>) -> Unit,
+    onShowIdpsOnTv: () -> Unit,
     reducedMotion: Boolean,
     sizeSpec: FiniteAnimationSpec<IntSize>,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    var revealIdpsPsid by remember(profileKey) { mutableStateOf(false) }
     var showSpoofIdpsDialog by remember(profileKey) { mutableStateOf(false) }
     var idps1Draft by remember(profileKey) { mutableStateOf("") }
     var idps2Draft by remember(profileKey) { mutableStateOf("") }
@@ -1036,7 +1196,7 @@ private fun Ps3MapiIdpsCard(
                 Text(AppLocale.tr("IDPS / PSID da sessão", "Session IDPS / PSID"), style = MaterialTheme.typography.titleMedium)
                 Row {
                     IconButton(
-                        onClick = { revealIdpsPsid = !revealIdpsPsid },
+                        onClick = onToggleReveal,
                         modifier = Modifier.size(MdSpacing.minTouchTarget),
                     ) {
                         Icon(
@@ -1044,7 +1204,7 @@ private fun Ps3MapiIdpsCard(
                             contentDescription = if (revealIdpsPsid)
                                 AppLocale.tr("Ocultar identificadores", "Hide identifiers")
                             else
-                                AppLocale.tr("Revelar identificadores", "Reveal identifiers"),
+                                AppLocale.tr("Autenticar e revelar identificadores", "Authenticate and reveal identifiers"),
                         )
                     }
                     IconButton(
@@ -1058,8 +1218,8 @@ private fun Ps3MapiIdpsCard(
             }
             Text(
                 text = AppLocale.tr(
-                    "Identificadores mantidos ocultos por segurança até tocar no ícone de exibição.",
-                    "Identifiers kept hidden for security until tapping the display icon."
+                    "Identificadores mantidos ocultos por segurança até autenticação no dispositivo.",
+                    "Identifiers kept hidden for security until device authentication."
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1077,21 +1237,7 @@ private fun Ps3MapiIdpsCard(
                 Text("PSID: $psidDisplay", style = MaterialTheme.typography.bodySmall)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(MdSpacing.sm)) {
                     OutlinedButton(
-                        onClick = {
-                            if (pair != null) {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                val clip = ClipData.newPlainText(
-                                    AppLocale.tr("Backup IDPS/PSID", "Backup IDPS/PSID"),
-                                    "IDPS=${pair.first}\nPSID=${pair.second}",
-                                )
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    clip.description.extras = PersistableBundle().apply {
-                                        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-                                    }
-                                }
-                                clipboard.setPrimaryClip(clip)
-                            }
-                        },
+                        onClick = { if (pair != null) onCopyBackup(pair) },
                         enabled = pair != null,
                         shapes = ButtonDefaults.shapes(),
                         modifier = Modifier.weight(1f).heightIn(min = MdSpacing.minTouchTarget),
@@ -1123,7 +1269,7 @@ private fun Ps3MapiIdpsCard(
                         Text(AppLocale.tr("Backup no console", "Backup on console"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     OutlinedButton(
-                        onClick = viewModel::showIdpsOnTv,
+                        onClick = onShowIdpsOnTv,
                         enabled = canMapi && !uiState.isBusy,
                         shapes = ButtonDefaults.shapes(),
                         modifier = Modifier.weight(1f).heightIn(min = MdSpacing.minTouchTarget),
@@ -1202,9 +1348,9 @@ private fun Ps3MapiIdpsCard(
             OutlinedTextField(
                 value = psid2Draft,
                 onValueChange = { if (it.length <= 16) psid2Draft = it },
-                label = { Text("PSID bloco 2 (16 hex)") },
+                label = { Text(AppLocale.tr("PSID bloco 2 (16 hex)", "PSID block 2 (16 hex)")) },
                 isError = !p2Valid,
-                supportingText = if (!p2Valid) { { Text("Digite exatamente 16 caracteres hexadecimais (0-9, A-F).") } } else null,
+                supportingText = if (!p2Valid) { { Text(AppLocale.tr("Digite exatamente 16 caracteres hexadecimais (0-9, A-F).", "Enter exactly 16 hexadecimal characters (0-9, A-F).")) } } else null,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -1750,12 +1896,27 @@ private fun Ps3MapiMemoryCard(
     }
 }
 
+private val KLIC_HEX_TOKEN_REGEX = Regex("""\b[0-9A-Fa-f]{32}\b""")
+
+private fun maskKlicSummary(summary: String, knownKeyHex: String?): String {
+    val maskedKnown = if (!knownKeyHex.isNullOrBlank()) {
+        summary.replace(knownKeyHex, "••••••••••••••••••••••••••••••••", ignoreCase = true)
+    } else {
+        summary
+    }
+    return KLIC_HEX_TOKEN_REGEX.replace(maskedKnown, "••••••••••••••••••••••••••••••••")
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Ps3MapiKlicCard(
     canMapi: Boolean,
     uiState: FunctionsUiState,
     viewModel: FunctionsViewModel,
+    revealKlic: Boolean,
+    onToggleRevealKlic: () -> Unit,
+    onCopyKlic: (String) -> Unit,
+    onReadKlicLog: () -> Unit,
     reducedMotion: Boolean,
     sizeSpec: FiniteAnimationSpec<IntSize>,
     modifier: Modifier = Modifier,
@@ -1772,14 +1933,36 @@ private fun Ps3MapiKlicCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text("KLIC Logger", style = MaterialTheme.typography.titleMedium)
-                IconButton(
-                    onClick = viewModel::loadKlicState,
-                    enabled = canMapi,
-                    modifier = Modifier.size(MdSpacing.minTouchTarget),
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = AppLocale.tr("Atualizar KLIC", "Refresh KLIC"))
+                Row {
+                    IconButton(
+                        onClick = onToggleRevealKlic,
+                        modifier = Modifier.size(MdSpacing.minTouchTarget),
+                    ) {
+                        Icon(
+                            imageVector = if (revealKlic) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = if (revealKlic)
+                                AppLocale.tr("Ocultar chaves KLIC", "Hide KLIC keys")
+                            else
+                                AppLocale.tr("Autenticar e revelar chaves KLIC", "Authenticate and reveal KLIC keys"),
+                        )
+                    }
+                    IconButton(
+                        onClick = viewModel::loadKlicState,
+                        enabled = canMapi,
+                        modifier = Modifier.size(MdSpacing.minTouchTarget),
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = AppLocale.tr("Atualizar KLIC", "Refresh KLIC"))
+                    }
                 }
             }
+            Text(
+                text = AppLocale.tr(
+                    "Chaves KLIC e logs permanecem ocultos por segurança até autenticação no dispositivo.",
+                    "KLIC keys and logs remain hidden for security until device authentication.",
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             uiState.klicError?.let { err ->
                 Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
@@ -1802,13 +1985,25 @@ private fun Ps3MapiKlicCard(
                         )
                     }
                     klic.latestKlicHex?.let { keyHex ->
+                        val displayedKey = if (revealKlic) keyHex else "••••••••••••••••••••••••••••••••"
                         Text(
-                            AppLocale.tr("Última chave: $keyHex", "Latest key: $keyHex"),
+                            AppLocale.tr("Última chave: $displayedKey", "Latest key: $displayedKey"),
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         )
+                        OutlinedButton(
+                            onClick = { onCopyKlic(keyHex) },
+                            enabled = !uiState.isBusy,
+                            shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = MdSpacing.minTouchTarget),
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(MdSpacing.xs))
+                            Text(AppLocale.tr("Copiar chave KLIC", "Copy KLIC key"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                     if (klic.summary.isNotBlank()) {
-                        Text(klic.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val safeSummary = if (revealKlic) klic.summary else maskKlicSummary(klic.summary, klic.latestKlicHex)
+                        Text(safeSummary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -1833,7 +2028,7 @@ private fun Ps3MapiKlicCard(
                 ) { Text(AppLocale.tr("Desligar", "Turn off")) }
             }
             OutlinedButton(
-                onClick = viewModel::readKlicLog,
+                onClick = onReadKlicLog,
                 enabled = canMapi && !uiState.isLoadingKlic && !uiState.isBusy,
                 shapes = ButtonDefaults.shapes(),
                 modifier = Modifier.fillMaxWidth().heightIn(min = MdSpacing.minTouchTarget),
@@ -1845,7 +2040,14 @@ private fun Ps3MapiKlicCard(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = logText.ifBlank { "(log vazio)" },
+                        text = if (revealKlic) {
+                            logText.ifBlank { AppLocale.tr("(log vazio)", "(empty log)") }
+                        } else {
+                            AppLocale.tr(
+                                "Log KLIC oculto por segurança. Autentique-se para visualizar.",
+                                "KLIC log hidden for security. Authenticate to view.",
+                            )
+                        },
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         modifier = Modifier.padding(MdSpacing.sm),
                     )

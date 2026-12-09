@@ -671,6 +671,201 @@ class ViewModelsBehaviorTest {
         AppLocale.currentLanguage = AppLanguage.EN_US
         assertEquals("My Games", AppLocale.tr("Meus Jogos", "My Games"))
     }
+
+    @Test
+    fun librarySeparatesMyGamesAndXmbWithSearchAndUpdateGame() = runTest(testDispatcher) {
+        val profile = Ps3Profile(id = "1", name = "Sala", host = "192.168.1.50")
+        val regularA = GameItem(
+            id = "reg-1",
+            title = "Gran Corsa",
+            titleId = "BCUS98001",
+            platform = GamePlatform.PS3,
+            mountUrl = "/mount.ps3/dev_hdd0/PS3ISO/GranCorsa.iso",
+            path = "/dev_hdd0/PS3ISO/GranCorsa.iso",
+            iconPath = "/dev_hdd0/game/BCUS98001/ICON0.PNG",
+        )
+        val xmbDuplicate = GameItem(
+            id = "xmb-dup",
+            title = "Gran Corsa",
+            titleId = "BCUS98001",
+            platform = GamePlatform.XMB,
+            mountUrl = "/play.ps3?BCUS98001",
+            path = "/dev_hdd0/game/BCUS98001",
+            isXmbInstalled = true,
+        )
+        val xmbUnique = GameItem(
+            id = "xmb-1",
+            title = "RetroArch",
+            titleId = "SSNE10000",
+            platform = GamePlatform.XMB,
+            mountUrl = "/play.ps3?SSNE10000",
+            path = "/dev_hdd0/game/SSNE10000",
+            isXmbInstalled = true,
+        )
+        val repo = FakeWebmanRepository(
+            profile = profile,
+            initialGames = listOf(regularA),
+            initialXmbGames = listOf(xmbDuplicate, xmbUnique),
+        )
+        val prefs = FakeConsolePreferences(AppPreferences(consoles = listOf(profile), activeConsoleId = profile.id))
+        val evictedUrls = mutableListOf<String>()
+
+        val vm = LibraryViewModel(repo, prefs, onEvictCover = { evictedUrls += it })
+        advanceUntilIdle()
+        // Lazy: nada carregado antes de abrir a Biblioteca
+        assertEquals(0, repo.getGamesCalls)
+        assertTrue(vm.uiState.value.allGames.isEmpty())
+
+        vm.ensureLoaded()
+        advanceUntilIdle()
+        assertEquals(2, vm.uiState.value.allGames.size)
+        assertEquals(1, vm.uiState.value.myGamesFolderGames.size)
+        assertEquals(1, vm.uiState.value.rootXmbGames.size)
+        assertEquals("RetroArch", vm.uiState.value.rootXmbGames[0].title)
+
+        // Busca na raiz alcanca titulos dentro de Meus Jogos
+        vm.onSearchQueryChange("Gran")
+        assertEquals(1, vm.uiState.value.filteredGames.size)
+        assertEquals("Gran Corsa", vm.uiState.value.filteredGames[0].title)
+        vm.clearFilters()
+
+        // Entrar em Meus Jogos e recarregar preserva isInMyGamesFolder
+        vm.enterMyGamesFolder()
+        assertTrue(vm.uiState.value.isInMyGamesFolder)
+        assertEquals(1, vm.uiState.value.filteredGames.size)
+        vm.loadGames(forceRefresh = true)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isInMyGamesFolder)
+
+        // Atualizar jogo na ficha limpa capa e reescaneia catalogo no console
+        vm.selectGame(regularA)
+        val refreshedRegular = regularA.copy(title = "Gran Corsa Spec II")
+        repo.gamesAfterRefresh = listOf(refreshedRegular)
+        vm.updateSelectedGame()
+        advanceUntilIdle()
+
+        assertTrue(evictedUrls.any { it.contains("BCUS98001/ICON0.PNG") })
+        assertEquals("Gran Corsa Spec II", vm.uiState.value.selectedGame?.title)
+
+        vm.exitMyGamesFolder()
+        assertFalse(vm.uiState.value.isInMyGamesFolder)
+    }
+
+    @Test
+    fun libraryUpdateSelectedGameDoesNotReopenOrOverwriteChangedSelection() = runTest(testDispatcher) {
+        val profile = Ps3Profile(id = "1", name = "Sala", host = "192.168.1.50")
+        val gameA = GameItem(
+            id = "reg-a",
+            title = "Jogo A",
+            titleId = "BLUS00001",
+            platform = GamePlatform.PS3,
+            mountUrl = "/mount.ps3/dev_hdd0/PS3ISO/A.iso",
+            path = "/dev_hdd0/PS3ISO/A.iso",
+        )
+        val gameB = GameItem(
+            id = "reg-b",
+            title = "Jogo A (USB)",
+            titleId = gameA.titleId,
+            platform = GamePlatform.PS3,
+            mountUrl = "/mount.ps3/dev_usb000/PS3ISO/A.iso",
+            path = "/dev_usb000/PS3ISO/A.iso",
+        )
+
+        // Fechar a ficha durante a atualização a mantém fechada.
+        val gate1 = CompletableDeferred<Unit>()
+        val repo1 = FakeWebmanRepository(profile = profile, initialGames = listOf(gameA, gameB)).apply {
+            refreshGamesGate = gate1
+            gamesAfterRefresh = listOf(gameA.copy(title = "Jogo A Atualizado"), gameB)
+        }
+        val prefs1 = FakeConsolePreferences(AppPreferences(consoles = listOf(profile), activeConsoleId = profile.id))
+        val vm1 = LibraryViewModel(repo1, prefs1)
+        advanceUntilIdle()
+        vm1.ensureLoaded()
+        advanceUntilIdle()
+
+        vm1.selectGame(gameA)
+        vm1.updateSelectedGame()
+        testScheduler.runCurrent()
+        assertTrue(vm1.uiState.value.isUpdatingSelectedGame)
+
+        vm1.selectGame(null)
+        gate1.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(vm1.uiState.value.isUpdatingSelectedGame)
+        assertNull(vm1.uiState.value.selectedGame)
+
+        // Selecionar a cópia no USB durante a atualização preserva a ficha atual.
+        val gate2 = CompletableDeferred<Unit>()
+        val repo2 = FakeWebmanRepository(profile = profile, initialGames = listOf(gameA, gameB)).apply {
+            refreshGamesGate = gate2
+            gamesAfterRefresh = listOf(gameB, gameA.copy(title = "Jogo A Atualizado"))
+        }
+        val prefs2 = FakeConsolePreferences(AppPreferences(consoles = listOf(profile), activeConsoleId = profile.id))
+        val vm2 = LibraryViewModel(repo2, prefs2)
+        advanceUntilIdle()
+        vm2.ensureLoaded()
+        advanceUntilIdle()
+
+        vm2.selectGame(gameA)
+        vm2.updateSelectedGame()
+        testScheduler.runCurrent()
+
+        vm2.selectGame(gameB)
+        gate2.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(vm2.uiState.value.isUpdatingSelectedGame)
+        assertEquals(gameB, vm2.uiState.value.selectedGame)
+
+        vm2.selectGame(gameA)
+        vm2.updateSelectedGame()
+        advanceUntilIdle()
+        assertEquals(gameA.copy(title = "Jogo A Atualizado"), vm2.uiState.value.selectedGame)
+    }
+
+    @Test
+    fun libraryInitialFailureShowsOfflineWithoutPersistedGames() = runTest(testDispatcher) {
+        val profile = Ps3Profile(id = "1", name = "Sala", host = "192.168.1.50")
+        val repo = FakeWebmanRepository(profile = profile, initialGames = emptyList()).apply {
+            gamesResponder = { Result.failure(WebmanException.Offline()) }
+        }
+        val prefs = FakeConsolePreferences(AppPreferences(consoles = listOf(profile), activeConsoleId = profile.id))
+
+        val vm = LibraryViewModel(repo, prefs)
+        advanceUntilIdle()
+        vm.ensureLoaded()
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.allGames.isEmpty())
+        assertTrue(vm.uiState.value.myGamesFolderGames.isEmpty())
+        assertTrue(vm.uiState.value.rootXmbGames.isEmpty())
+        assertTrue(vm.uiState.value.connectionState is ConnectionState.Offline)
+    }
+
+    @Test
+    fun dashboardSyncsWithCachedCatalogAndResetsOnConsoleSwitch() = runTest(testDispatcher) {
+        val console1 = Ps3Profile(id = "1", name = "Sala", host = "192.168.1.50")
+        val console2 = Ps3Profile(id = "2", name = "Quarto", host = "192.168.1.51")
+        val regGame = GameItem("g1", "Alpha", "BLES00001", GamePlatform.PS3, "/mount.ps3/dev_hdd0/PS3ISO/A.iso", "/dev_hdd0/PS3ISO/A.iso")
+        val xmbDup = GameItem("x0", "Alpha", "BLES00001", GamePlatform.XMB, "/play.ps3?BLES00001", "/dev_hdd0/game/BLES00001", isXmbInstalled = true)
+        val xmbApp = GameItem("x1", "RetroArch", "SSNE10000", GamePlatform.XMB, "/play.ps3?SSNE10000", "/dev_hdd0/game/SSNE10000", isXmbInstalled = true)
+
+        val repo = FakeWebmanRepository(
+            profile = console1,
+            initialGames = listOf(regGame),
+            initialXmbGames = listOf(xmbDup, xmbApp),
+        )
+        val prefs = FakeConsolePreferences(AppPreferences(consoles = listOf(console1, console2), activeConsoleId = console1.id))
+
+        val vm = DashboardViewModel(repo, prefs)
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.webmanGamesCount)
+        assertEquals(1, vm.uiState.value.xmbGames.size)
+        assertEquals("RetroArch", vm.uiState.value.xmbGames[0].title)
+
+        repo.setActiveProfile(console2)
+        advanceUntilIdle()
+        assertEquals(console2.id, vm.uiState.value.activeProfile?.id)
+    }
 }
 
 private class FakeConsolePreferences(initial: AppPreferences) : ConsolePreferences {
@@ -745,6 +940,7 @@ private class FakeWebmanRepository(
     override val cachedXmbGames: StateFlow<List<GameItem>> = _cachedXmbGames.asStateFlow()
 
     var gamesAfterRefresh: List<GameItem>? = null
+    var gamesResponder: (suspend (Boolean) -> Result<List<GameItem>>)? = null
     var refreshGamesGate: CompletableDeferred<Unit>? = null
     var statusGate: CompletableDeferred<Result<SystemStatus>>? = null
     var statusResponder: suspend () -> Result<SystemStatus> = {
@@ -844,6 +1040,7 @@ private class FakeWebmanRepository(
     }
     override suspend fun getGames(forceRefresh: Boolean): Result<List<GameItem>> {
         getGamesCalls++
+        gamesResponder?.let { return it(forceRefresh) }
         if (forceRefresh) {
             getGamesForceRefreshCalls++
             gamesAfterRefresh?.let { _cachedGames.value = it }

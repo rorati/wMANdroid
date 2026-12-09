@@ -178,6 +178,7 @@ class WebmanSettingsViewModel(
 
     fun onScreenLeft() {
         hasRequestedLoadThisVisit = false
+        hideSensitiveFields()
     }
 
     fun refresh() {
@@ -379,6 +380,10 @@ class WebmanSettingsViewModel(
 
     fun toggleShowPassword() {
         _uiState.update { it.copy(showPassword = !it.showPassword) }
+    }
+
+    fun hideSensitiveFields() {
+        _uiState.update { it.copy(showSensitiveIds = false, showPassword = false) }
     }
 
     fun dismissSaveImpact() {

@@ -25,6 +25,9 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PageSize
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Dashboard
@@ -36,7 +39,7 @@ import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +56,7 @@ import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -70,10 +74,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavDestination.Companion.hierarchy
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -83,13 +87,16 @@ import com.webman.android.MainActivity
 import com.webman.android.R
 import com.webman.android.di.AppContainer
 import com.webman.android.model.AppPreferences
+import com.webman.android.model.ConnectionState
 import com.webman.android.model.Ps3Profile
 import com.webman.android.service.ConsoleMonitorService
 import com.webman.android.ui.components.ConsoleSwitcherSheet
 import com.webman.android.ui.components.LocalSnackbarHostState
+import com.webman.android.ui.components.TopSnackbarHost
+import com.webman.android.ui.components.WebmanExpressiveDialog
 import com.webman.android.ui.components.WmandroidLogoLoadingIndicator
 import com.webman.android.ui.components.WmandroidOpeningSplash
-import com.webman.android.ui.components.TopSnackbarHost
+import com.webman.android.ui.i18n.AppLocale
 import com.webman.android.ui.screens.connect.ConnectScreen
 import com.webman.android.ui.screens.connect.ConnectViewModel
 import com.webman.android.ui.screens.dashboard.DashboardScreen
@@ -124,6 +131,7 @@ import com.webman.android.ui.screens.settings.WebmanSettingsViewModel
 import com.webman.android.ui.theme.MdSpacing
 import com.webman.android.ui.theme.WebmanMotion
 import com.webman.android.ui.theme.rememberReducedMotion
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -141,6 +149,7 @@ enum class TopDestination(
     WEBMAN("webman", R.string.nav_webman, Icons.Rounded.Tune, Icons.Outlined.Tune),
 }
 
+private const val ROUTE_MAIN_TABS = "main_tabs"
 private const val ROUTE_DEVICE_DETAILS = "device/details"
 private const val ROUTE_DEVICE_OVERCLOCK = "device/overclock"
 private const val ROUTE_DEVICE_THERMAL_CHART = "device/thermal_chart"
@@ -156,6 +165,7 @@ private const val ROUTE_FILES_TEXT_EDITOR = "files/text_editor"
 private const val ROUTE_APP_SETTINGS = "settings/app"
 private const val ROUTE_CUSTOMIZE_DASHBOARD = "settings/customize_dashboard"
 private const val ROUTE_ABOUT = "settings/about"
+private const val OFFLINE_AUTO_CLOSE_TIMEOUT_MS = 180_000L
 
 private sealed interface ConnectTarget {
     data object New : ConnectTarget
@@ -169,6 +179,8 @@ fun WebmanNavGraph(
     activity: Activity,
     requestedSection: String? = null,
     onConsumeRequestedSection: () -> Unit = {},
+    pendingPowerAction: String? = null,
+    onConsumePendingPowerAction: () -> Unit = {},
 ) {
     val windowSizeClass = calculateWindowSizeClass(activity)
     val useRail = windowSizeClass.widthSizeClass != WindowWidthSizeClass.Compact
@@ -241,6 +253,48 @@ fun WebmanNavGraph(
     // Cold-launch splash flag (once per process)
     var showSplash by rememberSaveable { mutableStateOf(!container.hasPlayedOpeningAnimation) }
 
+    // Monitoramento de primeiro plano + estado offline para fechamento automático após 3 min
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isInForeground by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> isInForeground = true
+                Lifecycle.Event.ON_STOP -> isInForeground = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val repoConnectionState by container.webmanRepository.connectionState.collectAsStateWithLifecycle()
+    val isOfflineNow = repoConnectionState is ConnectionState.Offline || repoConnectionState is ConnectionState.Disconnected
+    var showOfflineWorkWarningDialog by remember { mutableStateOf(false) }
+    var offlineTimerResetNonce by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(repoConnectionState) {
+        if (repoConnectionState is ConnectionState.Online) {
+            showOfflineWorkWarningDialog = false
+        }
+    }
+
+    LaunchedEffect(isInForeground, showOnboarding, activeConsole?.id, isOfflineNow, offlineTimerResetNonce) {
+        if (isInForeground && !showOnboarding && activeConsole != null && isOfflineNow) {
+            delay(OFFLINE_AUTO_CLOSE_TIMEOUT_MS)
+            val latest = container.webmanRepository.connectionState.value
+            if (latest is ConnectionState.Offline || latest is ConnectionState.Disconnected) {
+                if (container.hasActiveBackgroundWork.value) {
+                    showOfflineWorkWarningDialog = true
+                } else {
+                    activity.finish()
+                }
+            }
+        }
+    }
+
     CompositionLocalProvider(LocalSnackbarHostState provides snackbarHostState) {
         Box(modifier = Modifier.fillMaxSize()) {
             AnimatedContent(
@@ -269,32 +323,173 @@ fun WebmanNavGraph(
                     )
                 } else {
                     val navController = rememberNavController()
+                    val pagerState = rememberPagerState(
+                        initialPage = TopDestination.HOME.ordinal,
+                        pageCount = { TopDestination.entries.size },
+                    )
                     val backStackEntry by navController.currentBackStackEntryAsState()
                     val currentRoute = backStackEntry?.destination?.route
-                    val showTopLevelNav = currentRoute == null || TopDestination.entries.any { it.route == currentRoute }
-
-                    LaunchedEffect(requestedSection) {
-                        if (requestedSection == MainActivity.SECTION_TEMPERATURES) {
-                            navController.navigateToTab(TopDestination.HOME)
-                            scrollToTemperaturesToken++
-                            onConsumeRequestedSection()
-                        }
+                    val isOnMainTabs = currentRoute == null || currentRoute == ROUTE_MAIN_TABS
+                    val selectedTab = if (isOnMainTabs) {
+                        TopDestination.entries[pagerState.currentPage.coerceIn(0, TopDestination.entries.lastIndex)]
+                    } else {
+                        null
                     }
 
                     val openSwitcher: () -> Unit = { showSwitcher = true }
                     val openAppSettings: () -> Unit = {
                         navController.navigate(ROUTE_APP_SETTINGS) { launchSingleTop = true }
                     }
-                    // My Games card opens Library; avoid invalid dashboardVm reference here
                     val editActiveConsole: () -> Unit = {
                         activeConsole?.let { connectTargetKey = "EDIT:${it.id}" }
+                    }
+                    val selectTab: (TopDestination) -> Unit = { tab ->
+                        if (!isOnMainTabs) {
+                            navController.popBackStack(ROUTE_MAIN_TABS, inclusive = false)
+                        }
+                        scope.launch {
+                            if (reducedMotion) {
+                                pagerState.scrollToPage(tab.ordinal)
+                            } else {
+                                pagerState.animateScrollToPage(tab.ordinal)
+                            }
+                        }
+                    }
+
+                    // ViewModels únicos compartilhados entre pager e sub-rotas
+                    val dashboardVm: DashboardViewModel = viewModel(
+                        factory = DashboardViewModel.Factory(container.webmanRepository, container.consolePreferences),
+                    )
+                    val libraryVm: LibraryViewModel = viewModel(
+                        factory = LibraryViewModel.Factory(
+                            repository = container.webmanRepository,
+                            consolePreferences = container.consolePreferences,
+                            onEvictCover = container::evictCoverCacheForUrl,
+                        ),
+                    )
+                    val functionsVm: FunctionsViewModel = viewModel(
+                        factory = FunctionsViewModel.Factory(container.webmanRepository),
+                    )
+                    val filesVm: FilesViewModel = viewModel(
+                        factory = FilesViewModel.Factory(
+                            repository = container.webmanRepository,
+                            consolePreferences = container.consolePreferences,
+                            transferManager = container.transferManager,
+                        ),
+                    )
+                    val webmanSettingsVm: WebmanSettingsViewModel = viewModel(
+                        factory = WebmanSettingsViewModel.Factory(container.webmanRepository),
+                    )
+                    val appSettingsVm: AppSettingsViewModel = viewModel(
+                        factory = AppSettingsViewModel.Factory(
+                            consolePreferences = container.consolePreferences,
+                            repository = container.webmanRepository,
+                            readCoverCacheSizeBytes = container::coverCacheSizeBytes,
+                            performClearCoverCache = container::clearCoverCache,
+                            appUpdateManager = container.appUpdateManager,
+                        ),
+                    )
+                    val deviceVm: DeviceViewModel = viewModel(
+                        factory = DeviceViewModel.Factory(container.webmanRepository),
+                    )
+                    val appSettingsUi by appSettingsVm.uiState.collectAsStateWithLifecycle()
+
+                    LaunchedEffect(requestedSection) {
+                        if (requestedSection == MainActivity.SECTION_TEMPERATURES) {
+                            if (!isOnMainTabs) {
+                                navController.popBackStack(ROUTE_MAIN_TABS, inclusive = false)
+                            }
+                            if (reducedMotion) {
+                                pagerState.scrollToPage(TopDestination.HOME.ordinal)
+                            } else {
+                                pagerState.animateScrollToPage(TopDestination.HOME.ordinal)
+                            }
+                            scrollToTemperaturesToken++
+                            onConsumeRequestedSection()
+                        }
+                    }
+
+                    LaunchedEffect(pendingPowerAction) {
+                        if (pendingPowerAction == MainActivity.POWER_ACTION_SHUTDOWN ||
+                            pendingPowerAction == MainActivity.POWER_ACTION_RESTART
+                        ) {
+                            if (!isOnMainTabs) {
+                                navController.popBackStack(ROUTE_MAIN_TABS, inclusive = false)
+                            }
+                            if (pagerState.currentPage != TopDestination.HOME.ordinal) {
+                                if (reducedMotion) {
+                                    pagerState.scrollToPage(TopDestination.HOME.ordinal)
+                                } else {
+                                    pagerState.animateScrollToPage(TopDestination.HOME.ordinal)
+                                }
+                            }
+                        }
+                    }
+
+                    var lastHandledSessionNonce by rememberSaveable { mutableIntStateOf(0) }
+                    LaunchedEffect(connectSessionNonce) {
+                        if (connectSessionNonce > 0 && connectSessionNonce != lastHandledSessionNonce) {
+                            lastHandledSessionNonce = connectSessionNonce
+                            dashboardVm.refresh()
+                            if (isOnMainTabs) {
+                                when (TopDestination.entries[pagerState.currentPage.coerceIn(0, TopDestination.entries.lastIndex)]) {
+                                    TopDestination.HOME -> dashboardVm.loadHomeApps(forceRefresh = true)
+                                    TopDestination.LIBRARY -> libraryVm.loadGames(forceRefresh = true)
+                                    TopDestination.FUNCTIONS -> functionsVm.refreshFunctionStates()
+                                    TopDestination.FILES -> filesVm.refreshCurrent()
+                                    TopDestination.WEBMAN -> webmanSettingsVm.refresh()
+                                }
+                            } else {
+                                when (currentRoute) {
+                                    ROUTE_DEVICE_DETAILS,
+                                    ROUTE_DEVICE_OVERCLOCK,
+                                    ROUTE_DEVICE_THERMAL_CHART -> deviceVm.refreshStatus()
+                                    ROUTE_FUNCTIONS_VPAD,
+                                    ROUTE_FUNCTIONS_DISPLAY,
+                                    ROUTE_FUNCTIONS_NETWORK,
+                                    ROUTE_FUNCTIONS_UPDATES,
+                                    ROUTE_FUNCTIONS_HELP,
+                                    ROUTE_FUNCTIONS_PS3MAPI -> functionsVm.refreshFunctionStates()
+                                    ROUTE_FILES_TRANSFERS,
+                                    ROUTE_FILES_TEXT_EDITOR -> filesVm.refreshCurrent()
+                                }
+                            }
+                        }
+                    }
+
+                    val contentHost: @Composable (Modifier) -> Unit = { hostModifier ->
+                        WebmanNavHost(
+                            navController = navController,
+                            container = container,
+                            pagerState = pagerState,
+                            isOnMainTabs = isOnMainTabs,
+                            scrollToTemperaturesToken = scrollToTemperaturesToken,
+                            showHomePowerButtons = appSettingsUi.showHomePowerButtons,
+                            pendingPowerAction = pendingPowerAction,
+                            onConsumePendingPowerAction = onConsumePendingPowerAction,
+                            pagerScrollEnabled = !isConnectOpen && !showSwitcher && !showOfflineWorkWarningDialog,
+                            dashboardVm = dashboardVm,
+                            libraryVm = libraryVm,
+                            functionsVm = functionsVm,
+                            filesVm = filesVm,
+                            webmanSettingsVm = webmanSettingsVm,
+                            appSettingsVm = appSettingsVm,
+                            deviceVm = deviceVm,
+                            onSelectTab = selectTab,
+                            onOpenSwitcher = openSwitcher,
+                            onOpenAppSettings = openAppSettings,
+                            onEditActiveConsole = editActiveConsole,
+                            onReplayOnboarding = {
+                                navController.popBackStack(ROUTE_MAIN_TABS, inclusive = false)
+                                showOnboardingReplay = true
+                            },
+                            modifier = hostModifier,
+                        )
                     }
 
                     if (useRail) {
                         Row(Modifier.fillMaxSize()) {
-                            if (showTopLevelNav) {
-                                WebmanRail(navController)
-                            }
+                            WebmanRail(selectedTab = selectedTab, onSelectTab = selectTab)
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
@@ -303,44 +498,18 @@ fun WebmanNavGraph(
                                     .consumeWindowInsets(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
                                 contentAlignment = Alignment.TopCenter,
                             ) {
-                                WebmanNavHost(
-                                    navController = navController,
-                                    container = container,
-                                    scrollToTemperaturesToken = scrollToTemperaturesToken,
-                                    connectSessionNonce = connectSessionNonce,
-                                    onOpenSwitcher = openSwitcher,
-                                    onOpenAppSettings = openAppSettings,
-                                    onEditActiveConsole = editActiveConsole,
-                                    onReplayOnboarding = {
-                                        navController.popBackStack(TopDestination.HOME.route, inclusive = false)
-                                        showOnboardingReplay = true
-                                    },
-                                    modifier = Modifier.widthIn(max = MdSpacing.maxContentWidth).fillMaxSize(),
-                                )
+                                contentHost(Modifier.widthIn(max = MdSpacing.maxContentWidth).fillMaxSize())
                             }
                         }
                     } else {
                         Scaffold(
                             contentWindowInsets = WindowInsets(0, 0, 0, 0),
                             bottomBar = {
-                                if (showTopLevelNav) {
-                                    WebmanBottomBar(navController)
-                                }
+                                WebmanBottomBar(selectedTab = selectedTab, onSelectTab = selectTab)
                             },
                         ) { padding: PaddingValues ->
-                            WebmanNavHost(
-                                navController = navController,
-                                container = container,
-                                scrollToTemperaturesToken = scrollToTemperaturesToken,
-                                connectSessionNonce = connectSessionNonce,
-                                onOpenSwitcher = openSwitcher,
-                                onOpenAppSettings = openAppSettings,
-                                onEditActiveConsole = editActiveConsole,
-                                onReplayOnboarding = {
-                                    navController.popBackStack(TopDestination.HOME.route, inclusive = false)
-                                    showOnboardingReplay = true
-                                },
-                                modifier = Modifier
+                            contentHost(
+                                Modifier
                                     .fillMaxSize()
                                     .padding(padding)
                                     .consumeWindowInsets(padding),
@@ -348,6 +517,28 @@ fun WebmanNavGraph(
                         }
                     }
                 }
+            }
+
+            if (showOfflineWorkWarningDialog) {
+                WebmanExpressiveDialog(
+                    title = AppLocale.tr("Operação em andamento", "Operation in progress"),
+                    message = AppLocale.tr(
+                        "O console está sem conexão há 3 minutos, mas há uma transferência de arquivos ou instalação de pacote ativa. Deseja fechar o wMANdroid mesmo assim?",
+                        "The console has been disconnected for 3 minutes, but a file transfer or package operation is still active. Close wMANdroid anyway?",
+                    ),
+                    confirmLabel = AppLocale.tr("Fechar mesmo assim", "Close anyway"),
+                    dismissLabel = AppLocale.tr("Continuar aguardando", "Keep waiting"),
+                    icon = Icons.Rounded.WifiOff,
+                    isDestructive = true,
+                    onConfirm = {
+                        showOfflineWorkWarningDialog = false
+                        activity.finish()
+                    },
+                    onDismiss = {
+                        showOfflineWorkWarningDialog = false
+                        offlineTimerResetNonce++
+                    },
+                )
             }
 
             // Overlay de adição/edição sobre o fluxo atual
@@ -440,62 +631,27 @@ fun WebmanNavGraph(
 private fun WebmanNavHost(
     navController: NavHostController,
     container: AppContainer,
+    pagerState: androidx.compose.foundation.pager.PagerState,
+    isOnMainTabs: Boolean,
     scrollToTemperaturesToken: Int,
-    connectSessionNonce: Int,
+    showHomePowerButtons: Boolean,
+    pendingPowerAction: String?,
+    onConsumePendingPowerAction: () -> Unit,
+    pagerScrollEnabled: Boolean,
+    dashboardVm: DashboardViewModel,
+    libraryVm: LibraryViewModel,
+    functionsVm: FunctionsViewModel,
+    filesVm: FilesViewModel,
+    webmanSettingsVm: WebmanSettingsViewModel,
+    appSettingsVm: AppSettingsViewModel,
+    deviceVm: DeviceViewModel,
+    onSelectTab: (TopDestination) -> Unit,
     onOpenSwitcher: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onEditActiveConsole: () -> Unit,
     onReplayOnboarding: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // ViewModels compartilhados entre todas as abas para sincronizar reconexão global
-    val dashboardVm: DashboardViewModel = viewModel(
-        factory = DashboardViewModel.Factory(container.webmanRepository, container.consolePreferences),
-    )
-    val libraryVm: LibraryViewModel = viewModel(
-        factory = LibraryViewModel.Factory(container.webmanRepository, container.consolePreferences),
-    )
-    val functionsVm: FunctionsViewModel = viewModel(
-        factory = FunctionsViewModel.Factory(container.webmanRepository),
-    )
-    val filesVm: FilesViewModel = viewModel(
-        factory = FilesViewModel.Factory(
-            repository = container.webmanRepository,
-            consolePreferences = container.consolePreferences,
-            transferManager = container.transferManager,
-        ),
-    )
-    val webmanSettingsVm: WebmanSettingsViewModel = viewModel(
-        factory = WebmanSettingsViewModel.Factory(container.webmanRepository),
-    )
-    val appSettingsVm: AppSettingsViewModel = viewModel(
-        factory = AppSettingsViewModel.Factory(
-            consolePreferences = container.consolePreferences,
-            repository = container.webmanRepository,
-            readCoverCacheSizeBytes = container::coverCacheSizeBytes,
-            performClearCoverCache = container::clearCoverCache,
-        ),
-    )
-    val appSettingsUi by appSettingsVm.uiState.collectAsStateWithLifecycle()
-    val deviceVm: DeviceViewModel = viewModel(
-        factory = DeviceViewModel.Factory(container.webmanRepository),
-    )
-
-    var lastHandledSessionNonce by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(connectSessionNonce) {
-        if (connectSessionNonce > 0 && connectSessionNonce != lastHandledSessionNonce) {
-            lastHandledSessionNonce = connectSessionNonce
-            dashboardVm.refresh()
-            when (navController.currentBackStackEntry?.destination?.route) {
-                TopDestination.LIBRARY.route -> libraryVm.loadGames(forceRefresh = true)
-                TopDestination.FUNCTIONS.route -> functionsVm.refreshFunctionStates()
-                TopDestination.FILES.route -> filesVm.refreshCurrent()
-                TopDestination.WEBMAN.route -> webmanSettingsVm.refresh()
-                ROUTE_DEVICE_DETAILS -> deviceVm.refreshStatus()
-            }
-        }
-    }
-
     val openConsoleFileInEditor: (String) -> Unit = { path ->
         filesVm.openTextFile(path)
         navController.navigate(ROUTE_FILES_TEXT_EDITOR) { launchSingleTop = true }
@@ -504,53 +660,95 @@ private fun WebmanNavHost(
     val reducedMotion = rememberReducedMotion()
     NavHost(
         navController = navController,
-        startDestination = TopDestination.HOME.route,
+        startDestination = ROUTE_MAIN_TABS,
         modifier = modifier,
-        enterTransition = {
-            if (initialState.destination.route.isTopLevelRoute() && targetState.destination.route.isTopLevelRoute()) {
-                WebmanMotion.tabEnterTransition(reducedMotion)
-            } else {
-                WebmanMotion.detailEnterTransition(reducedMotion)
-            }
-        },
-        exitTransition = {
-            if (initialState.destination.route.isTopLevelRoute() && targetState.destination.route.isTopLevelRoute()) {
-                WebmanMotion.tabExitTransition(reducedMotion)
-            } else {
-                WebmanMotion.detailExitTransition(reducedMotion)
-            }
-        },
-        popEnterTransition = {
-            if (initialState.destination.route.isTopLevelRoute() && targetState.destination.route.isTopLevelRoute()) {
-                WebmanMotion.tabEnterTransition(reducedMotion)
-            } else {
-                WebmanMotion.detailPopEnterTransition(reducedMotion)
-            }
-        },
-        popExitTransition = {
-            if (initialState.destination.route.isTopLevelRoute() && targetState.destination.route.isTopLevelRoute()) {
-                WebmanMotion.tabExitTransition(reducedMotion)
-            } else {
-                WebmanMotion.detailPopExitTransition(reducedMotion)
-            }
-        },
+        enterTransition = { WebmanMotion.detailEnterTransition(reducedMotion) },
+        exitTransition = { WebmanMotion.detailExitTransition(reducedMotion) },
+        popEnterTransition = { WebmanMotion.detailPopEnterTransition(reducedMotion) },
+        popExitTransition = { WebmanMotion.detailPopExitTransition(reducedMotion) },
     ) {
-        composable(TopDestination.HOME.route) {
-            DashboardScreen(
-                viewModel = dashboardVm,
-                hasAnimatedTitle = container.hasAnimatedHomeTitle,
-                onTitleAnimated = { container.hasAnimatedHomeTitle = true },
-                scrollToTemperaturesToken = scrollToTemperaturesToken,
-                onOpenLibrary = { navController.navigateToTab(TopDestination.LIBRARY) },
-                onOpenDeviceDetails = { navController.navigate(ROUTE_DEVICE_DETAILS) { launchSingleTop = true } },
-                onOpenPackageManager = { navController.navigate(ROUTE_PACKAGES) { launchSingleTop = true } },
-                onOpenConsoleSwitcher = onOpenSwitcher,
-                onOpenAppSettings = onOpenAppSettings,
-                onOpenOverclock = { navController.navigate(ROUTE_DEVICE_OVERCLOCK) { launchSingleTop = true } },
-                onOpenThermalChart = { navController.navigate(ROUTE_DEVICE_THERMAL_CHART) { launchSingleTop = true } },
-                onOpenMyGames = { navController.navigateToTab(TopDestination.LIBRARY) },
-                showHomePowerButtons = appSettingsUi.showHomePowerButtons,
-            )
+        composable(ROUTE_MAIN_TABS) {
+            BackHandler(
+                enabled = isOnMainTabs &&
+                    pagerState.currentPage != TopDestination.HOME.ordinal &&
+                    pagerScrollEnabled,
+            ) {
+                onSelectTab(TopDestination.HOME)
+            }
+
+            HorizontalPager(
+                state = pagerState,
+                key = { TopDestination.entries[it].route },
+                beyondViewportPageCount = 1,
+                pageSize = PageSize.Fill,
+                contentPadding = PaddingValues(0.dp),
+                pageSpacing = 0.dp,
+                userScrollEnabled = pagerScrollEnabled,
+                modifier = Modifier.fillMaxSize(),
+            ) { page ->
+                val isActiveTab = isOnMainTabs && pagerState.settledPage == page
+                when (TopDestination.entries[page]) {
+                    TopDestination.HOME -> DashboardScreen(
+                        viewModel = dashboardVm,
+                        hasAnimatedTitle = container.hasAnimatedHomeTitle,
+                        onTitleAnimated = { container.hasAnimatedHomeTitle = true },
+                        scrollToTemperaturesToken = scrollToTemperaturesToken,
+                        onOpenLibrary = { onSelectTab(TopDestination.LIBRARY) },
+                        onOpenDeviceDetails = { navController.navigate(ROUTE_DEVICE_DETAILS) { launchSingleTop = true } },
+                        onOpenPackageManager = { navController.navigate(ROUTE_PACKAGES) { launchSingleTop = true } },
+                        onOpenConsoleSwitcher = onOpenSwitcher,
+                        onOpenAppSettings = onOpenAppSettings,
+                        onOpenOverclock = { navController.navigate(ROUTE_DEVICE_OVERCLOCK) { launchSingleTop = true } },
+                        onOpenThermalChart = { navController.navigate(ROUTE_DEVICE_THERMAL_CHART) { launchSingleTop = true } },
+                        onOpenMyGames = {
+                            libraryVm.enterMyGamesFolder()
+                            onSelectTab(TopDestination.LIBRARY)
+                        },
+                        showHomePowerButtons = showHomePowerButtons,
+                        pendingPowerAction = pendingPowerAction,
+                        onConsumePendingPowerAction = onConsumePendingPowerAction,
+                    )
+
+                    TopDestination.LIBRARY -> LibraryScreen(
+                        viewModel = libraryVm,
+                        onOpenConsoleSwitcher = onOpenSwitcher,
+                        onOpenAppSettings = onOpenAppSettings,
+                        isActiveTab = isActiveTab,
+                    )
+
+                    TopDestination.FUNCTIONS -> FunctionsScreen(
+                        viewModel = functionsVm,
+                        onOpenVpad = { navController.navigate(ROUTE_FUNCTIONS_VPAD) { launchSingleTop = true } },
+                        onOpenDisplayControl = { navController.navigate(ROUTE_FUNCTIONS_DISPLAY) { launchSingleTop = true } },
+                        onOpenNetworkContent = { navController.navigate(ROUTE_FUNCTIONS_NETWORK) { launchSingleTop = true } },
+                        onOpenUpdates = { navController.navigate(ROUTE_FUNCTIONS_UPDATES) { launchSingleTop = true } },
+                        onOpenHelp = { navController.navigate(ROUTE_FUNCTIONS_HELP) { launchSingleTop = true } },
+                        onOpenPs3Mapi = { navController.navigate(ROUTE_FUNCTIONS_PS3MAPI) { launchSingleTop = true } },
+                        onOpenConsoleSwitcher = onOpenSwitcher,
+                        onOpenAppSettings = onOpenAppSettings,
+                        isActiveTab = isActiveTab,
+                        onEditConsoleFile = openConsoleFileInEditor,
+                    )
+
+                    TopDestination.FILES -> FilesScreen(
+                        viewModel = filesVm,
+                        onOpenTransfers = { navController.navigate(ROUTE_FILES_TRANSFERS) { launchSingleTop = true } },
+                        onOpenTextEditor = { navController.navigate(ROUTE_FILES_TEXT_EDITOR) { launchSingleTop = true } },
+                        onOpenConsoleSwitcher = onOpenSwitcher,
+                        onOpenAppSettings = onOpenAppSettings,
+                        isActiveTab = isActiveTab,
+                    )
+
+                    TopDestination.WEBMAN -> WebmanSettingsScreen(
+                        viewModel = webmanSettingsVm,
+                        onEditActiveConsole = onEditActiveConsole,
+                        onOpenConsoleSwitcher = onOpenSwitcher,
+                        onOpenAppSettings = onOpenAppSettings,
+                        isActiveTab = isActiveTab,
+                        onEditConsoleFile = openConsoleFileInEditor,
+                    )
+                }
+            }
         }
 
         composable(ROUTE_DEVICE_DETAILS) {
@@ -580,34 +778,15 @@ private fun WebmanNavHost(
 
         composable(ROUTE_PACKAGES) {
             val vm: PackageManagerViewModel = viewModel(
-                factory = PackageManagerViewModel.Factory(container.webmanRepository, container.localPkgHttpServer),
+                factory = PackageManagerViewModel.Factory(
+                    repository = container.webmanRepository,
+                    localPkgHttpServer = container.localPkgHttpServer,
+                    packageOperationActiveFlow = container.isPackageOperationActive,
+                ),
             )
             PackageManagerScreen(
                 viewModel = vm,
                 onNavigateBack = { navController.safePopBackStack() },
-            )
-        }
-
-        composable(TopDestination.LIBRARY.route) {
-            LibraryScreen(
-                viewModel = libraryVm,
-                onOpenConsoleSwitcher = onOpenSwitcher,
-                onOpenAppSettings = onOpenAppSettings,
-            )
-        }
-
-        composable(TopDestination.FUNCTIONS.route) {
-            FunctionsScreen(
-                viewModel = functionsVm,
-                onOpenVpad = { navController.navigate(ROUTE_FUNCTIONS_VPAD) { launchSingleTop = true } },
-                onOpenDisplayControl = { navController.navigate(ROUTE_FUNCTIONS_DISPLAY) { launchSingleTop = true } },
-                onOpenNetworkContent = { navController.navigate(ROUTE_FUNCTIONS_NETWORK) { launchSingleTop = true } },
-                onOpenUpdates = { navController.navigate(ROUTE_FUNCTIONS_UPDATES) { launchSingleTop = true } },
-                onOpenHelp = { navController.navigate(ROUTE_FUNCTIONS_HELP) { launchSingleTop = true } },
-                onOpenPs3Mapi = { navController.navigate(ROUTE_FUNCTIONS_PS3MAPI) { launchSingleTop = true } },
-                onOpenConsoleSwitcher = onOpenSwitcher,
-                onOpenAppSettings = onOpenAppSettings,
-                onEditConsoleFile = openConsoleFileInEditor,
             )
         }
 
@@ -630,32 +809,12 @@ private fun WebmanNavHost(
             Ps3MapiScreen(viewModel = functionsVm, onNavigateBack = { navController.safePopBackStack() })
         }
 
-        composable(TopDestination.FILES.route) {
-            FilesScreen(
-                viewModel = filesVm,
-                onOpenTransfers = { navController.navigate(ROUTE_FILES_TRANSFERS) { launchSingleTop = true } },
-                onOpenTextEditor = { navController.navigate(ROUTE_FILES_TEXT_EDITOR) { launchSingleTop = true } },
-                onOpenConsoleSwitcher = onOpenSwitcher,
-                onOpenAppSettings = onOpenAppSettings,
-            )
-        }
-
         composable(ROUTE_FILES_TRANSFERS) {
             TransfersScreen(viewModel = filesVm, onNavigateBack = { navController.safePopBackStack() })
         }
 
         composable(ROUTE_FILES_TEXT_EDITOR) {
             TextEditorScreen(viewModel = filesVm, onNavigateBack = { navController.safePopBackStack() })
-        }
-
-        composable(TopDestination.WEBMAN.route) {
-            WebmanSettingsScreen(
-                viewModel = webmanSettingsVm,
-                onEditActiveConsole = onEditActiveConsole,
-                onOpenConsoleSwitcher = onOpenSwitcher,
-                onOpenAppSettings = onOpenAppSettings,
-                onEditConsoleFile = openConsoleFileInEditor,
-            )
         }
 
         composable(ROUTE_APP_SETTINGS) {
@@ -686,13 +845,14 @@ private fun WebmanNavHost(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun WebmanBottomBar(navController: NavHostController) {
-    val backStackEntry by navController.currentBackStackEntryAsState()
-    val destination = backStackEntry?.destination
+private fun WebmanBottomBar(
+    selectedTab: TopDestination?,
+    onSelectTab: (TopDestination) -> Unit,
+) {
     val reducedMotion = rememberReducedMotion()
     NavigationBar {
         TopDestination.entries.forEach { tab ->
-            val selected = destination?.hierarchy?.any { it.route == tab.route } == true
+            val selected = selectedTab == tab
             val iconScale by animateFloatAsState(
                 targetValue = if (selected && !reducedMotion) 1.08f else 1f,
                 animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
@@ -700,7 +860,7 @@ private fun WebmanBottomBar(navController: NavHostController) {
             )
             NavigationBarItem(
                 selected = selected,
-                onClick = { navController.navigateToTab(tab) },
+                onClick = { onSelectTab(tab) },
                 icon = {
                     Box(modifier = Modifier.graphicsLayer { scaleX = iconScale; scaleY = iconScale }) {
                         Crossfade(
@@ -727,13 +887,14 @@ private fun WebmanBottomBar(navController: NavHostController) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun WebmanRail(navController: NavHostController) {
-    val backStackEntry by navController.currentBackStackEntryAsState()
-    val destination = backStackEntry?.destination
+private fun WebmanRail(
+    selectedTab: TopDestination?,
+    onSelectTab: (TopDestination) -> Unit,
+) {
     val reducedMotion = rememberReducedMotion()
     NavigationRail {
         TopDestination.entries.forEach { tab ->
-            val selected = destination?.hierarchy?.any { it.route == tab.route } == true
+            val selected = selectedTab == tab
             val iconScale by animateFloatAsState(
                 targetValue = if (selected && !reducedMotion) 1.08f else 1f,
                 animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
@@ -741,7 +902,7 @@ private fun WebmanRail(navController: NavHostController) {
             )
             NavigationRailItem(
                 selected = selected,
-                onClick = { navController.navigateToTab(tab) },
+                onClick = { onSelectTab(tab) },
                 icon = {
                     Box(modifier = Modifier.graphicsLayer { scaleX = iconScale; scaleY = iconScale }) {
                         Crossfade(
@@ -766,22 +927,11 @@ private fun WebmanRail(navController: NavHostController) {
     }
 }
 
-private fun String?.isTopLevelRoute(): Boolean =
-    this != null && TopDestination.entries.any { it.route == this }
-
 private fun NavHostController.safePopBackStack() {
     val canPop = previousBackStackEntry != null &&
         currentBackStackEntry?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true
     if (canPop) {
         popBackStack()
-    }
-}
-
-private fun NavHostController.navigateToTab(tab: TopDestination) {
-    navigate(tab.route) {
-        popUpTo(graph.findStartDestination().id) { saveState = true }
-        launchSingleTop = true
-        restoreState = true
     }
 }
 

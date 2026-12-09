@@ -28,11 +28,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -50,6 +52,7 @@ fun AboutScreen(
 ) {
     val isDarkBg = MaterialTheme.colorScheme.surfaceContainer.luminance() < 0.5f
     val logoRes = if (isDarkBg) R.drawable.wmandroid_logo_dark else R.drawable.wmandroid_logo_light
+    val uriHandler = LocalUriHandler.current
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -109,6 +112,43 @@ fun AboutScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                         )
+                    }
+                }
+
+                Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(MdSpacing.lg),
+                        verticalArrangement = Arrangement.spacedBy(MdSpacing.sm),
+                    ) {
+                        Text(
+                            text = AppLocale.tr("Créditos", "Credits"),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = AppLocale.tr(
+                                "O wMANdroid usa os serviços locais do plugin webMAN MOD, mantido por aldostools e colaboradores da comunidade.",
+                                "wMANdroid uses the local services of the webMAN MOD plugin, maintained by aldostools and community contributors.",
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            text = AppLocale.tr(
+                                "O plugin webMAN original foi criado por DeanK.",
+                                "The original webMAN plugin was created by DeanK.",
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        TextButton(onClick = { runCatching { uriHandler.openUri("https://github.com/aldostools/webMAN-MOD") } }) {
+                            Text(AppLocale.tr("Projeto webMAN MOD", "webMAN MOD project"))
+                        }
+                        TextButton(onClick = { runCatching { uriHandler.openUri("https://github.com/aldostools/webMAN-MOD/wiki") } }) {
+                            Text(AppLocale.tr("Documentação do webMAN MOD", "webMAN MOD documentation"))
+                        }
                     }
                 }
 

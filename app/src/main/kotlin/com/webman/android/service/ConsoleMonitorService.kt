@@ -20,13 +20,16 @@ import com.webman.android.model.connectionKey
 import com.webman.android.ui.i18n.AppLocale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Serviço em primeiro plano que mantém a notificação com o nome do console e o estado da conexão,
@@ -39,6 +42,18 @@ class ConsoleMonitorService : Service() {
     private var lastAlertAtMs: Long? = null
     private var pluginSettings: WebmanPluginSettings? = null
     private var nextSettingsReadAtMs = 0L
+    private val discActionRunning = AtomicBoolean(false)
+    private var lastDiscActionAtMs: Long? = null
+    private val discActionFeedback = MutableStateFlow<DiscActionFeedback?>(null)
+
+    private class DiscActionFeedback(val profileId: String, val message: String)
+    private data class NotificationKey(
+        val consoleId: String,
+        val consoleName: String,
+        val text: String,
+        val actions: List<NotificationAction>,
+        val discFeedback: String?,
+    )
 
     private enum class ThermalLevel { WARNING, CRITICAL }
 
@@ -49,7 +64,15 @@ class ConsoleMonitorService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        if (observing) return START_NOT_STICKY
+        if (!observing && !startMonitoring(startId)) return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_INSERT_DISC -> runDiscAction(NotificationAction.INSERT_DISC, intent.data?.schemeSpecificPart)
+            ACTION_EJECT_DISC -> runDiscAction(NotificationAction.EJECT_DISC, intent.data?.schemeSpecificPart)
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun startMonitoring(startId: Int): Boolean {
         val container = applicationContext.appContainer
         val active = container.webmanRepository.activeProfile.value
         val state = container.webmanRepository.connectionState.value
@@ -57,6 +80,7 @@ class ConsoleMonitorService : Service() {
             context = this,
             consoleName = active?.let { it.name.ifBlank { it.host } } ?: "webMAN MOD",
             connectionState = state,
+            consoleId = active?.id,
         )
         val foregroundType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
@@ -72,16 +96,66 @@ class ConsoleMonitorService : Service() {
             )
         } catch (_: SecurityException) {
             stopSelf(startId)
-            return START_NOT_STICKY
+            return false
         } catch (e: Exception) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) {
                 stopSelf(startId)
-                return START_NOT_STICKY
+                return false
             }
             throw e
         }
         startObservers()
-        return START_NOT_STICKY
+        return true
+    }
+
+    private fun runDiscAction(action: NotificationAction, profileId: String?) {
+        val now = SystemClock.elapsedRealtime()
+        if (lastDiscActionAtMs?.let { now - it < DISC_DEBOUNCE_MS } == true ||
+            !discActionRunning.compareAndSet(false, true)
+        ) return
+        lastDiscActionAtMs = now
+
+        serviceScope.launch {
+            try {
+                val container = applicationContext.appContainer
+                val repo = container.webmanRepository
+                val prefs = container.consolePreferences.preferences.first()
+                val active = prefs.activeConsole ?: return@launch
+                if ((!prefs.backgroundNotificationEnabled && !prefs.overheatNotificationEnabled) ||
+                    profileId != active.id || repo.activeProfile.value?.connectionKey() != active.connectionKey()
+                ) return@launch
+
+                val insert = action == NotificationAction.INSERT_DISC
+                if (action !in resolveNotificationActions(repo.connectionState.value)) {
+                    showDiscFeedback(active.id, AppLocale.tr(
+                        "A ação de disco não está disponível agora.",
+                        "The disc action is currently unavailable.",
+                    ))
+                    return@launch
+                }
+
+                val result = if (insert) repo.insert() else repo.eject()
+                repo.getStatus(active, includeMetrics = false)
+                val message = when {
+                    insert && result.isSuccess -> AppLocale.tr("Comando de inserção enviado.", "Insert command sent.")
+                    result.isSuccess -> AppLocale.tr("Comando de ejeção enviado.", "Eject command sent.")
+                    insert -> AppLocale.tr("Não foi possível inserir o disco.", "Could not insert the disc.")
+                    else -> AppLocale.tr("Não foi possível ejetar o disco.", "Could not eject the disc.")
+                }
+                showDiscFeedback(active.id, message)
+            } finally {
+                discActionRunning.set(false)
+            }
+        }
+    }
+
+    private fun showDiscFeedback(profileId: String, message: String) {
+        val feedback = DiscActionFeedback(profileId, message)
+        discActionFeedback.value = feedback
+        serviceScope.launch {
+            delay(DISC_FEEDBACK_MS)
+            discActionFeedback.compareAndSet(feedback, null)
+        }
     }
 
     private var observing = false
@@ -99,18 +173,25 @@ class ConsoleMonitorService : Service() {
                 repo.setActiveProfile(initialPrefs.activeConsole)
             }
             var monitoredConsole: String? = null
-            var lastNotificationText: Pair<String, String>? = null
+            var lastNotification: NotificationKey? = null
+            var thermalJob: Job? = null
             val notifications = getSystemService(NotificationManager::class.java)
 
-            combine(prefsFlow, repo.activeProfile, repo.connectionState) { prefs, profile, connState ->
+            combine(
+                prefsFlow,
+                repo.activeProfile,
+                repo.connectionState,
+                discActionFeedback,
+            ) { prefs, profile, connState, feedback ->
                 val active = prefs.activeConsole
                 val state = if (profile?.connectionKey() == active?.connectionKey()) {
                     connState
                 } else {
                     ConnectionState.Connecting
                 }
-                Triple(prefs, state, active)
-            }.collect { (prefs, connState, active) ->
+                Triple(prefs, state, feedback?.takeIf { it.profileId == active?.id }?.message)
+            }.collect { (prefs, connState, feedback) ->
+                val active = prefs.activeConsole
                 if ((!prefs.backgroundNotificationEnabled && !prefs.overheatNotificationEnabled) ||
                     active == null || !NotificationHelper.hasNotificationPermission(this@ConsoleMonitorService)
                 ) {
@@ -121,6 +202,8 @@ class ConsoleMonitorService : Service() {
                 val consoleKey = active.connectionKey()
                 if (monitoredConsole != consoleKey) {
                     monitoredConsole = consoleKey
+                    thermalJob?.cancel()
+                    thermalJob = null
                     lastAlertedLevel = null
                     lastAlertAtMs = null
                     clearSettingsCache()
@@ -132,9 +215,11 @@ class ConsoleMonitorService : Service() {
                     connState,
                     thermalMonitoringEnabled = prefs.overheatNotificationEnabled,
                 )
-                val notificationKey = consoleName to notificationText
-                if (notificationKey != lastNotificationText) {
-                    lastNotificationText = notificationKey
+                val notificationKey = NotificationKey(
+                    active.id, consoleName, notificationText, resolveNotificationActions(connState), feedback,
+                )
+                if (notificationKey != lastNotification) {
+                    lastNotification = notificationKey
                     notifications?.notify(
                         NotificationHelper.NOTIFICATION_CONNECTION_ID,
                         NotificationHelper.buildConnectionNotification(
@@ -142,11 +227,15 @@ class ConsoleMonitorService : Service() {
                             consoleName = consoleName,
                             connectionState = connState,
                             thermalMonitoringEnabled = prefs.overheatNotificationEnabled,
+                            consoleId = active.id,
+                            discActionFeedback = feedback,
                         ),
                     )
                 }
 
                 if (!prefs.overheatNotificationEnabled) {
+                    thermalJob?.cancel()
+                    thermalJob = null
                     lastAlertedLevel = null
                     lastAlertAtMs = null
                     clearSettingsCache()
@@ -155,10 +244,14 @@ class ConsoleMonitorService : Service() {
                 }
 
                 if (connState !is ConnectionState.Online) {
+                    thermalJob?.cancel()
+                    thermalJob = null
                     clearSettingsCache()
                     return@collect
                 }
-                updateThermalAlert(repo, active, consoleName)
+                if (thermalJob?.isActive != true) {
+                    thermalJob = launch { updateThermalAlert(repo, active, consoleName) }
+                }
             }
         }
 
@@ -252,6 +345,10 @@ class ConsoleMonitorService : Service() {
     }
 
     companion object {
+        const val ACTION_INSERT_DISC = "com.webman.android.action.INSERT_DISC"
+        const val ACTION_EJECT_DISC = "com.webman.android.action.EJECT_DISC"
+        private const val DISC_DEBOUNCE_MS = 2_000L
+        private const val DISC_FEEDBACK_MS = 5_000L
         private const val BACKGROUND_POLL_INTERVAL_MS = 15_000L
         private const val SETTINGS_REFRESH_INTERVAL_MS = 5 * 60 * 1000L
         private const val WARNING_THRESHOLD_C = 84

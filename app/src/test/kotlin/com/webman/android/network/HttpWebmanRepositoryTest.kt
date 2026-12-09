@@ -540,4 +540,22 @@ class HttpWebmanRepositoryTest {
         assertTrue(result.isFailure)
         assertTrue(result.exceptionOrNull() is WebmanException.BadResponse)
     }
+
+    @Test
+    fun isWebmanHelpAvailableChecksHtmlResponseAnd404() = runBlocking {
+        handler = { req ->
+            when (req.path) {
+                "/help.html" -> ok("<html><head><title>webMAN Help</title></head><body>OK</body></html>")
+                    .addHeader("Content-Type", "text/html")
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        assertEquals(true, repo().isWebmanHelpAvailable().getOrNull())
+
+        handler = { MockResponse().setResponseCode(404) }
+        assertEquals(false, repo().isWebmanHelpAvailable().getOrNull())
+
+        handler = { ok("plain text not html").addHeader("Content-Type", "text/plain") }
+        assertEquals(false, repo().isWebmanHelpAvailable().getOrNull())
+    }
 }

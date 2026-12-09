@@ -17,6 +17,7 @@ object WebmanEndpoints {
     const val PING = "/cpursx_ps3"
     const val STATUS = "/cpursx.ps3"
     const val ROOT = "/"
+    const val HELP_HTML = "/help.html"
 
     /** Consultas passivas via API JSON PS3MAPI (só usadas quando Admin já está ativo). */
     const val PS3MAPI_HDD_INFO = "/ps3mapi.ps3?PS3%20GETHDDINFO%20/dev_hdd0"

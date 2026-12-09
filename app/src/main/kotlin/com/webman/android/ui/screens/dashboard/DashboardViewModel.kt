@@ -31,6 +31,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 data class DashboardUiState(
     val activeProfile: Ps3Profile? = null,
@@ -127,6 +128,7 @@ class DashboardViewModel(
                         carouselGames = games,
                         selectedCarouselGameId = preservedId,
                         webmanGamesCount = games.size,
+                        xmbGames = deduplicateXmbGames(state.xmbGames, games),
                     )
                 }
             }
@@ -134,7 +136,8 @@ class DashboardViewModel(
 
         viewModelScope.launch {
             repository.cachedXmbGames.collect { games ->
-                _uiState.update { it.copy(xmbGames = games) }
+                val webmanGames = repository.cachedGames.value
+                _uiState.update { it.copy(xmbGames = deduplicateXmbGames(games, webmanGames)) }
             }
         }
 
@@ -142,6 +145,7 @@ class DashboardViewModel(
             var previousKey: String? = null
             repository.activeProfile.collect { profile ->
                 val newKey = profile?.connectionKey()
+                val switchedConsole = previousKey != null && previousKey != newKey
                 val changedConsole = previousKey != newKey
                 previousKey = newKey
                 if (changedConsole) {
@@ -165,7 +169,9 @@ class DashboardViewModel(
                         isActionRunning = if (changedConsole) false else current.isActionRunning,
                         isRefreshingGames = if (changedConsole) false else current.isRefreshingGames,
                         isLoadingCarouselGames = if (changedConsole) false else current.isLoadingCarouselGames,
-                        xmbGames = if (changedConsole) emptyList() else current.xmbGames,
+                        carouselGames = if (switchedConsole || profile == null) emptyList() else current.carouselGames,
+                        webmanGamesCount = if (switchedConsole || profile == null) 0 else current.webmanGamesCount,
+                        xmbGames = if (switchedConsole || profile == null) emptyList() else current.xmbGames,
                         isLoadingHomeApps = if (changedConsole) false else current.isLoadingHomeApps,
                         homeAppsError = if (changedConsole) null else current.homeAppsError,
                         lastMountedGame = profile?.id?.let { latestLastMountedByConsole[it] },
@@ -219,11 +225,14 @@ class DashboardViewModel(
 
                     is ConnectionState.Offline -> {
                         if (active != null) {
-                            _uiState.update {
-                                it.copy(
+                            _uiState.update { current ->
+                                current.copy(
                                     connectionState = conn,
                                     isRefreshing = false,
                                     isReconnecting = false,
+                                    xmbGames = if (current.lastStatus == null) emptyList() else current.xmbGames,
+                                    carouselGames = if (current.lastStatus == null) emptyList() else current.carouselGames,
+                                    webmanGamesCount = if (current.lastStatus == null) 0 else current.webmanGamesCount,
                                 )
                             }
                         }
@@ -236,6 +245,9 @@ class DashboardViewModel(
                                     connectionState = ConnectionState.Disconnected,
                                     isRefreshing = false,
                                     isReconnecting = false,
+                                    xmbGames = emptyList(),
+                                    carouselGames = emptyList(),
+                                    webmanGamesCount = 0,
                                 )
                             }
                         }
@@ -480,12 +492,22 @@ class DashboardViewModel(
                 repository.getXmbGames(forceRefresh = forceRefresh)
                     .onSuccess { games ->
                         if (_uiState.value.activeProfile?.connectionKey() != expectedKey) return@onSuccess
-                        _uiState.update { it.copy(isLoadingHomeApps = false, xmbGames = games) }
+                        val webmanGames = repository.cachedGames.value
+                        _uiState.update {
+                            it.copy(
+                                isLoadingHomeApps = false,
+                                xmbGames = deduplicateXmbGames(games, webmanGames),
+                            )
+                        }
                     }
                     .onFailure { error ->
                         if (_uiState.value.activeProfile?.connectionKey() != expectedKey) return@onFailure
                         _uiState.update {
-                            it.copy(isLoadingHomeApps = false, homeAppsError = friendlyError(error))
+                            it.copy(
+                                isLoadingHomeApps = false,
+                                homeAppsError = friendlyError(error),
+                                xmbGames = if (it.lastStatus == null) emptyList() else it.xmbGames,
+                            )
                         }
                     }
             } catch (c: CancellationException) {
@@ -705,6 +727,19 @@ class DashboardViewModel(
             } catch (c: CancellationException) {
                 throw c
             }
+        }
+    }
+
+    private fun deduplicateXmbGames(xmbGames: List<GameItem>, webmanGames: List<GameItem>): List<GameItem> {
+        if (xmbGames.isEmpty() || webmanGames.isEmpty()) return xmbGames
+        val webmanPaths = webmanGames.mapNotNullTo(HashSet()) { it.path.trim().trimEnd('/').lowercase().takeIf(String::isNotEmpty) }
+        val webmanTitleIds = webmanGames.mapNotNullTo(HashSet()) { it.titleId.trim().uppercase().takeIf(String::isNotEmpty) }
+        return xmbGames.filter { xmb ->
+            val pathKey = xmb.path.trim().trimEnd('/').lowercase()
+            val titleIdKey = xmb.titleId.trim().uppercase()
+            val dupPath = pathKey.isNotEmpty() && pathKey in webmanPaths
+            val dupTitle = titleIdKey.isNotEmpty() && titleIdKey in webmanTitleIds
+            !dupPath && !dupTitle
         }
     }
 

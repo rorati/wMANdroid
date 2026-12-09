@@ -137,6 +137,7 @@ fun FilesScreen(
     onOpenTextEditor: () -> Unit = {},
     onOpenConsoleSwitcher: () -> Unit,
     onOpenAppSettings: () -> Unit,
+    isActiveTab: Boolean = true,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = LocalSnackbarHostState.current
@@ -194,8 +195,8 @@ fun FilesScreen(
         }
     }
 
-    LaunchedEffect(profileKey) {
-        viewModel.ensureLoaded()
+    LaunchedEffect(profileKey, isActiveTab) {
+        if (isActiveTab) viewModel.ensureLoaded()
     }
     LaunchedEffect(viewModel) {
         viewModel.snackbarMessages.collect { msg ->
@@ -203,7 +204,7 @@ fun FilesScreen(
         }
     }
 
-    BackHandler(enabled = uiState.isInDirectory) {
+    BackHandler(enabled = uiState.isInDirectory && isActiveTab) {
         viewModel.navigateUp()
     }
 

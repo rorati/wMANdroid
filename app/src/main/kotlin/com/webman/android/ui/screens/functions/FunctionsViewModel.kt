@@ -96,8 +96,14 @@ data class FunctionsUiState(
     // VPAD Pro & Exibição estendida
     val vpadHoldMode: Boolean = false,
     val xmbLivePreviewEnabled: Boolean = false,
+    val isSavingFullScreenshot: Boolean = false,
+    val fullScreenshotStatus: String? = null,
+    val fullScreenshotError: String? = null,
     val sysBgmEnabled: Boolean? = null,
     val isLoadingSysBgm: Boolean = false,
+    // Ajuda hospedada no console (/help.html)
+    val isCheckingWebmanHelp: Boolean = false,
+    val webmanHelpUnavailableReason: String? = null,
     // PS3MAPI estendido
     val syscallsState: SyscallsState? = null,
     val isLoadingSyscalls: Boolean = false,
@@ -158,6 +164,7 @@ class FunctionsViewModel(
     private var sysBgmJob: Job? = null
     private var artemisJob: Job? = null
     private var errorLookupJob: Job? = null
+    private var helpCheckJob: Job? = null
     private var hasRequestedInitialLoad = false
 
     private fun cancelAllJobs() {
@@ -175,6 +182,7 @@ class FunctionsViewModel(
         sysBgmJob?.cancel()
         artemisJob?.cancel()
         errorLookupJob?.cancel()
+        helpCheckJob?.cancel()
     }
 
     init {
@@ -417,6 +425,120 @@ class FunctionsViewModel(
             }
         }
     }
+
+    fun beginFullScreenshotCapture() {
+        _uiState.update {
+            it.copy(
+                isSavingFullScreenshot = true,
+                fullScreenshotStatus = AppLocale.tr(
+                    "Capturando tela completa do XMB...",
+                    "Capturing full XMB screen...",
+                ),
+                fullScreenshotError = null,
+            )
+        }
+    }
+
+    fun updateFullScreenshotProgress(status: String) {
+        _uiState.update { it.copy(fullScreenshotStatus = status) }
+    }
+
+    fun completeFullScreenshotSave(savedMessage: String) {
+        _uiState.update {
+            it.copy(
+                isSavingFullScreenshot = false,
+                fullScreenshotStatus = savedMessage,
+                fullScreenshotError = null,
+            )
+        }
+        _snackbarMessages.tryEmit(savedMessage)
+    }
+
+    fun failFullScreenshotSave(errorMessage: String) {
+        _uiState.update {
+            it.copy(
+                isSavingFullScreenshot = false,
+                fullScreenshotStatus = null,
+                fullScreenshotError = errorMessage,
+            )
+        }
+        _snackbarMessages.tryEmit(errorMessage)
+    }
+
+    suspend fun captureFullXmbScreenshotBytes(): Result<ByteArray> {
+        val state = _uiState.value
+        val profile = state.activeProfile
+        if (profile == null || !state.isOnline) {
+            return Result.failure(
+                IllegalStateException(
+                    AppLocale.tr(
+                        "Console offline. Conecte-se antes de capturar a tela.",
+                        "Console offline. Connect before capturing the screen.",
+                    ),
+                ),
+            )
+        }
+        if (state.isLite) {
+            return Result.failure(
+                IllegalStateException(
+                    AppLocale.tr(
+                        "Captura de tela disponível apenas na edição Full do webMAN MOD.",
+                        "Screen capture is only available in webMAN MOD Full edition.",
+                    ),
+                ),
+            )
+        }
+        val expectedKey = profile.connectionKey()
+        val result = repository.captureXmbScreenshot(fast = false)
+        if (_uiState.value.activeProfile?.connectionKey() != expectedKey) {
+            return Result.failure(
+                IllegalStateException(
+                    AppLocale.tr(
+                        "Console alterado durante a captura de tela.",
+                        "Console changed during screen capture.",
+                    ),
+                ),
+            )
+        }
+        return result.fold(
+            onSuccess = { bytes ->
+                if (!isCompleteBmp(bytes)) {
+                    Result.failure(
+                        IllegalStateException(
+                            AppLocale.tr(
+                                "A imagem BMP recebida do console está incompleta ou inválida.",
+                                "The BMP image received from the console is incomplete or invalid.",
+                            ),
+                        ),
+                    )
+                } else {
+                    Result.success(bytes)
+                }
+            },
+            onFailure = { err -> Result.failure(err) },
+        )
+    }
+
+    private fun isCompleteBmp(bytes: ByteArray): Boolean {
+        if (bytes.size < 54) return false
+        if (bytes[0] != 0x42.toByte() || bytes[1] != 0x4D.toByte()) return false
+        val fileSize = readLeInt32(bytes, 2).toLong() and 0xFFFFFFFFL
+        val pixelOffset = readLeInt32(bytes, 10).toLong() and 0xFFFFFFFFL
+        val dibHeaderSize = readLeInt32(bytes, 14).toLong() and 0xFFFFFFFFL
+        val width = readLeInt32(bytes, 18)
+        val height = readLeInt32(bytes, 22)
+        if (fileSize < 54L || bytes.size.toLong() < fileSize) return false
+        if (pixelOffset < 54L || pixelOffset > fileSize) return false
+        if (dibHeaderSize < 40L) return false
+        if (width <= 0 || height == 0) return false
+        return true
+    }
+
+    private fun readLeInt32(bytes: ByteArray, offset: Int): Int =
+        (bytes[offset].toInt() and 0xFF) or
+            ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
+            ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+            ((bytes[offset + 3].toInt() and 0xFF) shl 24)
 
     fun saveScreenshotToDisk(path: String) = runSimpleAction(AppLocale.tr("Salvando captura no console...", "Saving screenshot on console...")) {
         repository.saveScreenshotToDisk(path).map { msg ->
@@ -1784,6 +1906,100 @@ class FunctionsViewModel(
                 "Uninstall started; console will restart automatically.",
             )
         }
+    }
+
+    suspend fun checkWebmanHelpUrl(): Result<String> {
+        val state = _uiState.value
+        val profile = state.activeProfile
+            ?: return Result.failure(
+                IllegalStateException(
+                    AppLocale.tr(
+                        "Nenhum console selecionado. Selecione um console para consultar a ajuda hospedada nele.",
+                        "No console selected. Select a console to open its hosted help page.",
+                    ),
+                ),
+            )
+        val helpUrl = profile.resolveUrl(WebmanEndpoints.HELP_HTML)
+        if (!state.isOnline) {
+            return Result.failure(
+                IllegalStateException(
+                    AppLocale.tr(
+                        "O console está offline no momento. Conecte-se para acessar a ajuda do webMAN MOD no navegador ou use o guia local do app.",
+                        "The console is currently offline. Connect to access webMAN MOD help in your browser or use the local app guide.",
+                    ),
+                ),
+            )
+        }
+        return repository.isWebmanHelpAvailable().fold(
+            onSuccess = { available ->
+                if (available) {
+                    Result.success(helpUrl)
+                } else {
+                    Result.failure(
+                        IllegalStateException(
+                            AppLocale.tr(
+                                "A página de ajuda do webMAN MOD não está disponível neste console. Você pode abrir o guia local do app.",
+                                "The webMAN MOD help page is not available on this console. You can open the local app guide instead.",
+                            ),
+                        ),
+                    )
+                }
+            },
+            onFailure = {
+                Result.failure(
+                    IllegalStateException(
+                        AppLocale.tr(
+                            "Não foi possível verificar a página de ajuda do webMAN MOD no console.",
+                            "Could not verify the webMAN MOD help page on the console.",
+                        ),
+                    ),
+                )
+            },
+        )
+    }
+
+    fun requestOpenWebmanHelp(onOpenUrl: (String) -> Unit) {
+        if (_uiState.value.isCheckingWebmanHelp || helpCheckJob?.isActive == true) return
+        val expectedKey = _uiState.value.activeProfile?.connectionKey()
+        helpCheckJob = viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingWebmanHelp = true, webmanHelpUnavailableReason = null) }
+            try {
+                checkWebmanHelpUrl()
+                    .onSuccess { url ->
+                        if (_uiState.value.activeProfile?.connectionKey() == expectedKey) {
+                            _uiState.update { it.copy(isCheckingWebmanHelp = false, webmanHelpUnavailableReason = null) }
+                            onOpenUrl(url)
+                        }
+                    }
+                    .onFailure { err ->
+                        if (_uiState.value.activeProfile?.connectionKey() == expectedKey) {
+                            _uiState.update {
+                                it.copy(
+                                    isCheckingWebmanHelp = false,
+                                    webmanHelpUnavailableReason = err.message ?: AppLocale.tr(
+                                        "A ajuda do webMAN MOD não está disponível neste console.",
+                                        "webMAN MOD help is not available on this console.",
+                                    ),
+                                )
+                            }
+                        }
+                    }
+            } catch (c: CancellationException) {
+                throw c
+            } finally {
+                if (_uiState.value.activeProfile?.connectionKey() == expectedKey) {
+                    _uiState.update { it.copy(isCheckingWebmanHelp = false) }
+                }
+            }
+        }
+    }
+
+    fun reportWebmanHelpUnavailable(reason: String) {
+        _uiState.update { it.copy(webmanHelpUnavailableReason = reason, isCheckingWebmanHelp = false) }
+    }
+
+    fun dismissWebmanHelpDialog() {
+        _uiState.update { it.copy(webmanHelpUnavailableReason = null) }
     }
 
     private fun runSimpleAction(

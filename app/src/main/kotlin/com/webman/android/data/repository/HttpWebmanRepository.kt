@@ -58,6 +58,7 @@ import com.webman.android.ui.i18n.AppLocale
 import com.webman.android.ui.i18n.localizedLabel
 import com.webman.android.ui.i18n.localizedTitle
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.net.ConnectException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -1481,6 +1482,41 @@ class HttpWebmanRepository(
 
     override suspend fun unloadWebman(): Result<Unit> = powerCommand(WebmanEndpoints.QUIT_WEBMAN)
     override suspend fun uninstallWebman(): Result<Unit> = powerCommand(WebmanEndpoints.UNINSTALL_WEBMAN)
+
+    override suspend fun isWebmanHelpAvailable(): Result<Boolean> = withActive { p ->
+        val url = WebmanClient.buildUrl(p, WebmanEndpoints.HELP_HTML)
+        val req = Request.Builder().url(url).get().build()
+        try {
+            withContext(Dispatchers.IO) {
+                rawOkHttpClient.newCall(req).executeCancellable().use { resp ->
+                    when (resp.code) {
+                        200 -> {
+                            val contentType = resp.header("Content-Type").orEmpty()
+                            val sample = resp.peekBody(64L * 1024L).string()
+                            val hasHtmlType = contentType.contains("text/html", ignoreCase = true) ||
+                                contentType.contains("application/xhtml", ignoreCase = true)
+                            val looksHtml = sample.contains("<html", ignoreCase = true) ||
+                                sample.contains("<!doctype", ignoreCase = true) ||
+                                sample.contains("<head", ignoreCase = true) ||
+                                sample.contains("<body", ignoreCase = true) ||
+                                sample.contains("<title", ignoreCase = true)
+                            sample.isNotBlank() && (hasHtmlType || looksHtml)
+                        }
+                        404 -> false
+                        403 -> throw WebmanException.Forbidden()
+                        503 -> throw WebmanException.Busy()
+                        else -> false
+                    }
+                }
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: WebmanException) {
+            throw e
+        } catch (e: IOException) {
+            throw WebmanClient.mapIoException(e)
+        }
+    }
 
     // ---------------------------------------------------------------- PS3MAPI
 

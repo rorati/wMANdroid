@@ -17,6 +17,7 @@ import com.webman.android.model.TransferStatus
 import com.webman.android.ui.i18n.AppLocale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -69,6 +71,10 @@ class TransferManager(
     private val queueMutex = Mutex()
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val activeTransfers = MutableStateFlow<Map<String, TransferRecord>>(emptyMap())
+
+    val hasActiveTransfers: StateFlow<Boolean> = activeTransfers
+        .map { it.isNotEmpty() }
+        .stateIn(scope, SharingStarted.Eagerly, false)
 
     val transfers: StateFlow<List<TransferRecord>> = combine(
         consolePreferences.preferences,
@@ -175,7 +181,7 @@ class TransferManager(
 
     private fun enqueueTransfer(initial: TransferRecord, block: suspend () -> Unit) {
         updateActive(initial)
-        val job = scope.launch(Dispatchers.IO) {
+        val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             try {
                 consolePreferences.upsertTransferRecord(initial)
                 queueMutex.withLock {
@@ -199,7 +205,11 @@ class TransferManager(
             }
         }
         activeJobs[initial.id] = job
-        job.invokeOnCompletion { activeJobs.remove(initial.id) }
+        job.invokeOnCompletion {
+            activeTransfers.update { it - initial.id }
+            activeJobs.remove(initial.id)
+        }
+        job.start()
     }
 
     private suspend fun executeDownload(profile: Ps3Profile, initial: TransferRecord, treeUri: Uri) {

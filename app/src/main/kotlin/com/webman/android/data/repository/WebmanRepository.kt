@@ -100,6 +100,7 @@ interface WebmanRepository {
     suspend fun getPluginSettings(): Result<WebmanPluginSettings>
     suspend fun updatePluginSetting(offset: Int, value: Int): Result<WebmanPluginSettings>
     suspend fun getDeviceName(profile: Ps3Profile): String?
+    suspend fun isWebmanHelpAvailable(): Result<Boolean> = Result.success(false)
 
     // --- Gerenciador de pacotes (.pkg) ---
     suspend fun listPackages(source: PackageSource): Result<List<PackageFileItem>>

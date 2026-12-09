@@ -117,7 +117,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -126,6 +128,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.webman.android.MainActivity
 import com.webman.android.model.ConnectionState
 import com.webman.android.model.ConsoleBackgroundTask
 import com.webman.android.model.DashboardBlockId
@@ -175,6 +178,8 @@ fun DashboardScreen(
     onOpenThermalChart: () -> Unit = {},
     onOpenMyGames: () -> Unit = {},
     showHomePowerButtons: Boolean = true,
+    pendingPowerAction: String? = null,
+    onConsumePendingPowerAction: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = LocalSnackbarHostState.current
@@ -192,6 +197,30 @@ fun DashboardScreen(
     LaunchedEffect(viewModel) {
         viewModel.snackbarMessages.collect { message ->
             snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    LaunchedEffect(pendingPowerAction, uiState.connectionState) {
+        when {
+            pendingPowerAction == MainActivity.POWER_ACTION_SHUTDOWN && uiState.isOnline -> {
+                showShutdownDialog = true
+                onConsumePendingPowerAction()
+            }
+            pendingPowerAction == MainActivity.POWER_ACTION_RESTART && uiState.isOnline -> {
+                showRestartDialog = true
+                onConsumePendingPowerAction()
+            }
+            (pendingPowerAction == MainActivity.POWER_ACTION_SHUTDOWN ||
+                pendingPowerAction == MainActivity.POWER_ACTION_RESTART) &&
+                uiState.connectionState is ConnectionState.Offline -> {
+                onConsumePendingPowerAction()
+                snackbarHostState.showSnackbar(
+                    AppLocale.tr(
+                        "Console offline para executar esta ação.",
+                        "Console offline to perform this action.",
+                    ),
+                )
+            }
         }
     }
 
@@ -510,6 +539,7 @@ fun DashboardScreen(
                                         webmanGamesCount = uiState.webmanGamesCount,
                                         isLoading = uiState.isLoadingHomeApps,
                                         error = uiState.homeAppsError,
+                                        isOnline = uiState.isOnline,
                                         actionsEnabled = uiState.isOnline && !uiState.isActionRunning,
                                         onOpenMyGames = onOpenMyGames,
                                         onSelectXmbApp = { selectedXmbApp = it },
@@ -1913,6 +1943,7 @@ private fun HomeAppsCard(
     webmanGamesCount: Int,
     isLoading: Boolean,
     error: String?,
+    isOnline: Boolean,
     actionsEnabled: Boolean,
     onOpenMyGames: () -> Unit,
     onSelectXmbApp: (GameItem) -> Unit,
@@ -2066,6 +2097,16 @@ private fun HomeAppsCard(
                         }
                     }
                 }
+                !isOnline && xmbGames.isEmpty() && error == null -> {
+                    Text(
+                        text = AppLocale.tr(
+                            "Conecte ao console para consultar aplicativos instalados no XMB e a pasta Meus Jogos.",
+                            "Connect to the console to load XMB installed apps and the My Games folder.",
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 xmbGames.isEmpty() -> {
                     Text(
                         text = AppLocale.tr(
@@ -2191,32 +2232,64 @@ private fun TemperatureAndFanCard(
             modifier = Modifier.fillMaxWidth().padding(MdSpacing.md),
             verticalArrangement = Arrangement.spacedBy(MdSpacing.md),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MdSpacing.sm)) {
-                    Icon(Icons.Rounded.Thermostat, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text(AppLocale.tr("Temperatura e ventilação", "Temperature & fan"), style = MaterialTheme.typography.titleMedium)
-                }
-                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+            val fontScale = LocalDensity.current.fontScale
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val stackHeader = maxWidth < 360.dp || fontScale >= 1.15f
+                val titleRow: @Composable (Modifier) -> Unit = { titleMod ->
                     Row(
-                        modifier = Modifier.padding(horizontal = MdSpacing.sm, vertical = MdSpacing.xs),
+                        modifier = titleMod,
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(MdSpacing.xs),
+                        horizontalArrangement = Arrangement.spacedBy(MdSpacing.sm),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Air,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(16.dp),
-                        )
+                        Icon(Icons.Rounded.Thermostat, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Text(
-                            text = "Fan $fanPercentText • $fanModeLabel",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            text = AppLocale.tr("Temperatura e ventilação", "Temperature & fan"),
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                }
+                val fanPill: @Composable () -> Unit = {
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = MdSpacing.sm, vertical = MdSpacing.xs),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(MdSpacing.xs),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Air,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "Fan $fanPercentText • $fanModeLabel",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                if (stackHeader) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(MdSpacing.xs),
+                    ) {
+                        titleRow(Modifier.fillMaxWidth())
+                        fanPill()
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(MdSpacing.sm),
+                    ) {
+                        titleRow(Modifier.weight(1f))
+                        fanPill()
                     }
                 }
             }
@@ -2314,7 +2387,12 @@ private fun TemperatureAndFanCard(
                         colors = ToggleButtonDefaults.tonalToggleButtonColors(),
                         modifier = Modifier.weight(1f).heightIn(min = MdSpacing.minTouchTarget),
                     ) {
-                        Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = label,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
@@ -2416,27 +2494,56 @@ private fun TemperatureAndFanCard(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(MdSpacing.sm),
-            ) {
-                FilledTonalButton(
-                    onClick = onOpenThermalChart,
-                    shapes = ButtonDefaults.shapes(),
-                    modifier = Modifier.weight(1f).heightIn(min = MdSpacing.minTouchTarget),
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.ShowChart, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(MdSpacing.xs))
-                    Text(AppLocale.tr("Gráfico térmico", "Thermal chart"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val stackActions = maxWidth < 330.dp || fontScale >= 1.2f
+                val thermalButton: @Composable (Modifier) -> Unit = { btnMod ->
+                    FilledTonalButton(
+                        onClick = onOpenThermalChart,
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = btnMod.heightIn(min = MdSpacing.minTouchTarget),
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ShowChart, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(MdSpacing.xs))
+                        Text(
+                            text = AppLocale.tr("Gráfico térmico", "Thermal chart"),
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-                FilledTonalButton(
-                    onClick = onOpenOverclock,
-                    shapes = ButtonDefaults.shapes(),
-                    modifier = Modifier.weight(1f).heightIn(min = MdSpacing.minTouchTarget),
-                ) {
-                    Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(MdSpacing.xs))
-                    Text(AppLocale.tr("Overclock RSX", "RSX Overclock"), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val ocButton: @Composable (Modifier) -> Unit = { btnMod ->
+                    FilledTonalButton(
+                        onClick = onOpenOverclock,
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = btnMod.heightIn(min = MdSpacing.minTouchTarget),
+                    ) {
+                        Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(MdSpacing.xs))
+                        Text(
+                            text = AppLocale.tr("Overclock RSX", "RSX Overclock"),
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (stackActions) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(MdSpacing.sm),
+                    ) {
+                        thermalButton(Modifier.fillMaxWidth())
+                        ocButton(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(MdSpacing.sm),
+                    ) {
+                        thermalButton(Modifier.weight(1f))
+                        ocButton(Modifier.weight(1f))
+                    }
                 }
             }
         }

@@ -636,6 +636,7 @@ data class AppPreferences(
     val notifyConsoleOnConnect: Boolean = true,
     val defaultDownloadTreeUri: String? = null,
     val transferHistory: List<TransferRecord> = emptyList(),
+    val autoCheckAppUpdates: Boolean = true,
 ) {
     val activeConsole: Ps3Profile?
         get() = consoles.firstOrNull { it.id == activeConsoleId } ?: consoles.firstOrNull { it.isActive }

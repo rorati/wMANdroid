@@ -86,7 +86,7 @@ fun GameCoverImage(
             }
             SubcomposeAsyncImage(
                 model = request,
-                contentDescription = "Capa de $title",
+                contentDescription = AppLocale.tr("Capa de $title", "Cover of $title"),
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
                 loading = {
