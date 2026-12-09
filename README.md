@@ -152,6 +152,14 @@ Official monochrome vector brand assets live in `docs/brand/` (from the **wMANdr
 
 ---
 
+## Credits
+
+- [**webMAN MOD**](https://github.com/aldostools/webMAN-MOD) — maintained by [**aldostools**](https://github.com/aldostools) and community contributors. All local HTTP, FTP, and `PS3MAPI` services controlled by **wMANdroid** are powered by this plugin.
+- **webMAN** — original plugin created by **DeanK**.
+- Official commands and protocol documentation: [**webMAN MOD** Wiki](https://github.com/aldostools/webMAN-MOD/wiki).
+
+---
+
 ## License & Disclaimer
 
 Licensed under the **[GNU General Public License v3.0](LICENSE)**.

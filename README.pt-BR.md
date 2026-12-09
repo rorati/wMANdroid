@@ -152,6 +152,14 @@ Os ativos vetoriais monocromáticos oficiais ficam em `docs/brand/` (do kit **wM
 
 ---
 
+## Créditos
+
+- [**webMAN MOD**](https://github.com/aldostools/webMAN-MOD) — mantido por [**aldostools**](https://github.com/aldostools) e colaboradores da comunidade. Todos os serviços locais HTTP, FTP e `PS3MAPI` controlados pelo **wMANdroid** são fornecidos por esse plugin.
+- **webMAN** — plugin original criado por **DeanK**.
+- Documentação oficial de comandos e protocolo: [Wiki oficial do **webMAN MOD**](https://github.com/aldostools/webMAN-MOD/wiki).
+
+---
+
 ## Licença e aviso
 
 Distribuído sob a licença **[GNU General Public License v3.0](LICENSE)**.
