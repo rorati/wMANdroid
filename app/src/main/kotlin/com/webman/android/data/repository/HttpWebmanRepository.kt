@@ -118,6 +118,8 @@ class HttpWebmanRepository(
     private var cachedMetricsByKey: CachedMetrics? = null
     @Volatile
     private var lastStatusAttemptNano: Long? = null
+    @Volatile
+    private var consecutiveStatusFailures: Int = 0
 
     private data class CachedMetrics(
         val connectionKey: String,
@@ -139,6 +141,7 @@ class HttpWebmanRepository(
             lookupAttemptedFor = null
             failedAdminCredentials = null
             lastStatusAttemptNano = null
+            consecutiveStatusFailures = 0
         }
         _activeProfile.value = profile
         when {
@@ -163,13 +166,22 @@ class HttpWebmanRepository(
             if (includeMetrics) enrichStorageAndMemory(profile, status) else applyCachedMetrics(profile, status)
         }.onSuccess { status ->
             if (_activeProfile.value?.connectionKey() == profile.connectionKey()) {
+                consecutiveStatusFailures = 0
                 _connectionState.value = ConnectionState.Online(status)
             }
         }.onFailure { error ->
             if (_activeProfile.value?.connectionKey() == profile.connectionKey()) {
-                if (error is WebmanException.Busy && _connectionState.value is ConnectionState.Online) {
-                    return@onFailure
+                if (_connectionState.value is ConnectionState.Online) {
+                    if (error is WebmanException.Busy) {
+                        return@onFailure
+                    }
+                    if (!includeMetrics && (error is WebmanException.Timeout || error is WebmanException.Network)) {
+                        if (++consecutiveStatusFailures < 2) {
+                            return@onFailure
+                        }
+                    }
                 }
+                consecutiveStatusFailures = 0
                 _connectionState.value = ConnectionState.Offline(
                     error.message?.takeIf { it.isNotBlank() } ?: AppLocale.tr("Console offline", "Console offline"),
                 )
@@ -193,6 +205,7 @@ class HttpWebmanRepository(
         if (current != null && _connectionState.value is ConnectionState.Offline) {
             _connectionState.value = ConnectionState.Connecting
             lastStatusAttemptNano = null
+            consecutiveStatusFailures = 0
             gamesCache = null
             xmbGamesCache = null
             _cachedGames.value = emptyList()
@@ -434,10 +447,13 @@ class HttpWebmanRepository(
             val items = mutableListOf<GameItem>()
             val transientFailedDirs = mutableListOf<String>()
             var lastPublishedCount = 0
+            var scannedAny = false
             for (entry in entries) {
                 yield()
                 val dirName = entry.name.trim()
                 if (dirName.isEmpty()) continue
+                if (scannedAny) delay(15L)
+                scannedAny = true
                 val sfoPath = WebmanUrlCodec.encodeRawPath("$INSTALLED_CONTENT_DIR/$dirName/PARAM.SFO")
                 when (val fetchResult = fetchParamSfoWithRetry(p, sfoPath)) {
                     is ParamSfoFetch.Found -> {
@@ -518,29 +534,43 @@ class HttpWebmanRepository(
     }
 
     override suspend fun getDeviceName(profile: Ps3Profile): String? {
-        try {
-            val bytes = withAdminRetry(profile) {
-                client.getBytes(profile, WebmanEndpoints.XREGISTRY_SYS, slow = true)
+        for (attempt in 1..2) {
+            try {
+                val bytes = withAdminRetry(profile) {
+                    client.getBytes(profile, WebmanEndpoints.XREGISTRY_SYS, slow = true, forceClose = true)
+                }
+                XRegistryParser.extractNickname(bytes)?.let { return it }
+                break
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: WebmanException) {
+                if (isFatal(e)) return null
+                if (!isTransientXmbError(e) || attempt >= 2) break
+            } catch (_: Exception) {
+                break
             }
-            XRegistryParser.extractNickname(bytes)?.let { return it }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (e is WebmanException && isFatal(e)) return null
+            delay(200L)
         }
-        return try {
-            val text = withAdminRetry(profile) { client.getText(profile, WebmanEndpoints.XREGISTRY_NICKNAME) }
-            val after = text.substringAfter("=>", missingDelimiterValue = "")
-            if (after.isEmpty()) null else {
-                Jsoup.parseBodyFragment(after.substringBefore("<")).text()
-                    .trim()
-                    .takeIf { it.isNotBlank() && !it.startsWith("0 (0x") }
+        for (attempt in 1..2) {
+            try {
+                val text = withAdminRetry(profile) { client.getText(profile, WebmanEndpoints.XREGISTRY_NICKNAME) }
+                val after = text.substringAfter("=>", missingDelimiterValue = "")
+                return if (after.isEmpty()) null else {
+                    Jsoup.parseBodyFragment(after.substringBefore("<")).text()
+                        .trim()
+                        .takeIf { it.isNotBlank() && !it.startsWith("0 (0x") }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: WebmanException) {
+                if (isFatal(e)) return null
+                if (!isTransientXmbError(e) || attempt >= 2) return null
+            } catch (_: Exception) {
+                return null
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
+            delay(200L)
         }
+        return null
     }
 
     // ---------------------------------------------------------------- gerenciador de pacotes (.pkg)
@@ -1730,7 +1760,7 @@ class HttpWebmanRepository(
     }
 
     override suspend fun getXRegistrySummary(): Result<XRegistrySummary> = withActive { p ->
-        val bytes = withAdminRetry(p) { client.getBytes(p, WebmanEndpoints.XREGISTRY_SYS, slow = true) }
+        val bytes = withAdminRetry(p) { client.getBytes(p, WebmanEndpoints.XREGISTRY_SYS, slow = true, forceClose = true) }
         XRegistryParser.parseSystemSummary(bytes)
     }
 
@@ -2238,12 +2268,24 @@ class HttpWebmanRepository(
     }
 
     private suspend fun fetchStatus(profile: Ps3Profile, path: String): SystemStatus {
-        val html = client.getText(profile, path)
-        val status = StatusParser.parseStatus(html)
-        if (status.cpuTempC == null && status.webmanVersion == null) {
-            throw WebmanException.BadResponse(AppLocale.tr("Resposta inesperada do console (status do webMAN MOD não reconhecido).", "Unexpected console response. The webMAN MOD status was not recognized."))
+        val maxAttempts = if (path == WebmanEndpoints.STATUS) 2 else 1
+        var attempt = 0
+        while (true) {
+            attempt++
+            try {
+                val html = client.getText(profile, path)
+                val status = StatusParser.parseStatus(html)
+                if (status.cpuTempC == null && status.webmanVersion == null) {
+                    throw WebmanException.BadResponse(AppLocale.tr("Resposta inesperada do console (status do webMAN MOD não reconhecido).", "Unexpected console response. The webMAN MOD status was not recognized."))
+                }
+                return status
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: WebmanException) {
+                if (attempt >= maxAttempts || !isTransientXmbError(e)) throw e
+            }
+            delay(250L)
         }
-        return status
     }
 
     private suspend fun fetchStatusUntil(

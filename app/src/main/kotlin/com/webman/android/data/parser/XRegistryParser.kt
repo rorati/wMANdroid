@@ -8,12 +8,12 @@ import com.webman.android.model.XRegistrySummary
  *
  * ```
  * Entradas de dados a partir de 0x10000:
- *   +0  u16 unk/flags (0x0000 / 0xAABB = entrada livre/apagada)
- *   +2  u16 off_string   (offset relativo da chave na tabela de strings; 0xCCDD = fim)
+ *   +0  u16 flags/checksum (0xAABB na primeira entrada, 0x0000 ou checksum; ignorado por `get_xreg_value`)
+ *   +2  u16 off_string     (offset relativo da chave na tabela de strings; 0xCCDD = fim)
  *   +4  u16 unk
  *   +6  u16 len_data
- *   +8  u8  tipo
- *   +9  data[len_data]   (+1 byte de terminador → próxima entrada em +9+len_data+1)
+ *   +8  u8  tipo           (0 = entrada vazia/apagada, 1 = inteiro, 2 = string)
+ *   +9  data[len_data]     (+1 byte de terminador → próxima entrada em +9+len_data+1)
  *
  * Tabela de strings (chave):
  *   off_string + 0x12 : u16 len_string
@@ -32,7 +32,7 @@ object XRegistryParser {
     private const val DATA_START = 0x10000
     private const val STRING_HEADER = 0x12
     private const val END_MARKER = 0xCCDD
-    private const val MAX_ENTRIES = 4096
+    private const val MAX_ENTRIES = 8192
 
     /** Nome do console (XMB → Configurações do Sistema → Nome do sistema) ou `null`. */
     fun extractNickname(bytes: ByteArray): String? = extractString(bytes, NICKNAME_KEY)
@@ -70,10 +70,12 @@ object XRegistryParser {
             val flags = u16(bytes, entry)
             val offString = u16(bytes, entry + 2)
             val lenData = u16(bytes, entry + 6)
+            val type = u8(bytes, entry + 8)
             val dataOffset = entry + 9
             if (offString == END_MARKER) break
+            if (flags == 0 && offString == 0 && lenData == 0 && type == 0) break
 
-            val isActiveEntry = flags != 0x0000 && flags != 0xAABB
+            val isActiveEntry = type != 0 && lenData > 0
             val keyLenPos = offString + STRING_HEADER
             if (isActiveEntry && keyLenPos + 3 <= bytes.size) {
                 val keyLen = u16(bytes, keyLenPos)

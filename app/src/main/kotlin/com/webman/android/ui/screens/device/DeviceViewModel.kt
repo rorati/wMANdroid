@@ -3,6 +3,7 @@ package com.webman.android.ui.screens.device
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.webman.android.data.network.WebmanException
 import com.webman.android.data.repository.WebmanRepository
 import com.webman.android.model.ConnectionState
 import com.webman.android.model.ConsoleDiagnostics
@@ -234,6 +235,16 @@ class DeviceViewModel(
                     }
                     .onFailure { error ->
                         if (_uiState.value.activeProfile?.connectionKey() != expectedKey) return@onFailure
+                        if (error is WebmanException.Busy && _uiState.value.connectionState is ConnectionState.Online) {
+                            _uiState.update {
+                                if (it.activeProfile?.connectionKey() != expectedKey) return@update it
+                                it.copy(
+                                    isRefreshing = false,
+                                    isReconnecting = false,
+                                )
+                            }
+                            return@onFailure
+                        }
                         _uiState.update {
                             if (it.activeProfile?.connectionKey() != expectedKey) return@update it
                             it.copy(

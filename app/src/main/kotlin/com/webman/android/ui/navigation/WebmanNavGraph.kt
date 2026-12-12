@@ -270,7 +270,7 @@ fun WebmanNavGraph(
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 delay(15_000L)
-                container.webmanRepository.refreshStatusIfStale(console, minIntervalMs = 10_000L)
+                container.webmanRepository.refreshStatusIfStale(console, minIntervalMs = 12_000L)
             }
         }
     }

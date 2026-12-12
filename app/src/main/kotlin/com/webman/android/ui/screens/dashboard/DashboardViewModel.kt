@@ -3,6 +3,7 @@ package com.webman.android.ui.screens.dashboard
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.webman.android.data.network.WebmanException
 import com.webman.android.data.prefs.ConsolePreferences
 import com.webman.android.data.repository.WebmanRepository
 import com.webman.android.model.ConnectionState
@@ -182,7 +183,7 @@ class DashboardViewModel(
                         },
                     )
                 }
-                if (profile != null) {
+                if (profile != null && changedConsole) {
                     refresh(silent = false)
                     if (_uiState.value.experimentalCarouselEnabled) {
                         loadCarouselGamesIfNeeded()
@@ -317,6 +318,18 @@ class DashboardViewModel(
                     }
                     .onFailure { error ->
                         if (_uiState.value.activeProfile?.connectionKey() != expectedKey) return@onFailure
+                        if ((error is WebmanException.Busy && _uiState.value.connectionState is ConnectionState.Online) ||
+                            (silent && repository.connectionState.value is ConnectionState.Online)
+                        ) {
+                            _uiState.update {
+                                if (it.activeProfile?.connectionKey() != expectedKey) return@update it
+                                it.copy(
+                                    isRefreshing = false,
+                                    isReconnecting = false,
+                                )
+                            }
+                            return@onFailure
+                        }
                         _uiState.update {
                             if (it.activeProfile?.connectionKey() != expectedKey) return@update it
                             it.copy(
@@ -744,6 +757,9 @@ class DashboardViewModel(
     }
 
     private fun friendlyError(error: Throwable): String {
+        if (error is WebmanException) {
+            error.message?.takeIf { it.isNotBlank() }?.let { return it }
+        }
         val raw = error.message.orEmpty()
         return when {
             raw.contains("ADMIN DISABLED", ignoreCase = true) || raw.contains("400") ->

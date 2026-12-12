@@ -27,9 +27,9 @@ class XRegistryParserTest {
             return off
         }
 
-        fun entry(key: String, data: ByteArray, type: Int = 2): Builder {
+        fun entry(key: String, data: ByteArray, type: Int = 2, flags: Int = 0xBCAD): Builder {
             val off = addKey(key)
-            putU16(entryCursor, 0xBCAD)          // unk
+            putU16(entryCursor, flags)           // flags/checksum
             putU16(entryCursor + 2, off)         // off_string
             putU16(entryCursor + 4, 0)           // unk
             putU16(entryCursor + 6, data.size)   // len_data
@@ -39,7 +39,8 @@ class XRegistryParserTest {
             return this
         }
 
-        fun end(): ByteArray {
+        fun end(endFlags: Int = 0x0000): ByteArray {
+            putU16(entryCursor, endFlags)
             putU16(entryCursor + 2, 0xCCDD)
             return bytes
         }
@@ -75,5 +76,24 @@ class XRegistryParserTest {
         assertNull(XRegistryParser.extractNickname(noKey))
         val blank = Builder().entry(XRegistryParser.NICKNAME_KEY, str("")).end()
         assertNull(XRegistryParser.extractNickname(blank))
+    }
+
+    @Test
+    fun extractsEntriesWithRealFlagsAndSkipsDeletedTypeZero() {
+        val bytes = Builder()
+            .entry("/setting/system/language", byteArrayOf(0, 0, 0, 11), type = 1, flags = 0xAABB)
+            .entry(XRegistryParser.NICKNAME_KEY, str("PS3 Antigo"), type = 2, flags = 0x0000)
+            .entry(XRegistryParser.NICKNAME_KEY, str("Apagado"), type = 0, flags = 0x7A7B)
+            .entry("/setting/system/hddSerial", str("5VX0TEST"), type = 2, flags = 0x7A7B)
+            .end(endFlags = 0xAABB)
+        assertEquals("PS3 Antigo", XRegistryParser.extractNickname(bytes))
+        assertEquals(11, XRegistryParser.extractInt(bytes, "/setting/system/language"))
+        assertEquals("5VX0TEST", XRegistryParser.extractString(bytes, "/setting/system/hddSerial"))
+
+        val updated = Builder()
+            .entry(XRegistryParser.NICKNAME_KEY, str("Antigo"), type = 0, flags = 0xAABB)
+            .entry(XRegistryParser.NICKNAME_KEY, str("PS3 Sala"), type = 2, flags = 0x0000)
+            .end(endFlags = 0xAABB)
+        assertEquals("PS3 Sala", XRegistryParser.extractNickname(updated))
     }
 }

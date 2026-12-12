@@ -265,7 +265,7 @@ class ConsoleMonitorService : Service() {
                 if (repo.activeProfile.value?.connectionKey() != active.connectionKey()) {
                     repo.setActiveProfile(active)
                 }
-                repo.getStatus(active, includeMetrics = false)
+                repo.refreshStatusIfStale(active, minIntervalMs = 10_000L)
                 container.evaluateOfflineAutoCloseNow()
             }
         }

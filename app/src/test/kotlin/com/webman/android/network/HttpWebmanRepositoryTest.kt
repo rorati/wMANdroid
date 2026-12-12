@@ -288,6 +288,74 @@ class HttpWebmanRepositoryTest {
     }
 
     @Test
+    fun deviceNameSendsConnectionCloseReadsZeroOrAabbFlagsAndRetriesTransientDrop() = runBlocking {
+        val reg = TestFixtures.xRegistry("/setting/system/nickname", "PS3 da Sala").also {
+            it[0x10000] = 0xAA.toByte()
+            it[0x10001] = 0xBB.toByte()
+        }
+        val attempts = AtomicInteger(0)
+        handler = { req ->
+            if (req.path == "/dev_flash2/etc/xRegistry.sys") {
+                if (attempts.incrementAndGet() == 1) {
+                    MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+                } else {
+                    binary(reg)
+                }
+            } else {
+                MockResponse().setResponseCode(404)
+            }
+        }
+        assertEquals("PS3 da Sala", repo().getDeviceName(profile()))
+        val xregReqs = requests.filter { it.path == "/dev_flash2/etc/xRegistry.sys" }
+        assertEquals(2, xregReqs.size)
+        assertTrue(xregReqs.all { it.getHeader("Connection").equals("close", ignoreCase = true) })
+    }
+
+    @Test
+    fun getStatusRetriesTransientErrorsAndToleratesSingleSilentFailure() = runBlocking {
+        val statusCalls = AtomicInteger(0)
+        var mode = "recover"
+        handler = { req ->
+            if (req.path == "/cpursx.ps3") {
+                when (mode) {
+                    "recover" -> if (statusCalls.incrementAndGet() == 1) {
+                        MockResponse().setResponseCode(503)
+                    } else {
+                        ok(status("(AUTO)"))
+                    }
+                    "fail_network" -> MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+                    else -> ok(status("(AUTO)"))
+                }
+            } else {
+                MockResponse().setResponseCode(404)
+            }
+        }
+
+        val r = repo()
+        assertTrue(r.getStatus(includeMetrics = false).isSuccess)
+        assertTrue(r.connectionState.value is com.webman.android.model.ConnectionState.Online)
+        assertEquals(2, statusCalls.get())
+
+        // 1 falha silenciosa (2 tentativas em fetchStatus falhando) mantém Online
+        mode = "fail_network"
+        assertTrue(r.getStatus(includeMetrics = false).isFailure)
+        assertTrue(r.connectionState.value is com.webman.android.model.ConnectionState.Online)
+
+        // 2ª falha silenciosa consecutiva transiciona para Offline
+        assertTrue(r.getStatus(includeMetrics = false).isFailure)
+        assertTrue(r.connectionState.value is com.webman.android.model.ConnectionState.Offline)
+
+        // Recupera para Online e testa falha imediata com Offline real (server parado)
+        mode = "ok"
+        assertTrue(r.getStatus(includeMetrics = false).isSuccess)
+        assertTrue(r.connectionState.value is com.webman.android.model.ConnectionState.Online)
+
+        server.shutdown()
+        assertTrue(r.getStatus(includeMetrics = false).isFailure)
+        assertTrue(r.connectionState.value is com.webman.android.model.ConnectionState.Offline)
+    }
+
+    @Test
     fun getStatusWithMetricsReadsRootAndPs3MapiWithoutTriggeringCatalogScan() = runBlocking {
         val statusBody = status("(AUTO)", "[Full] [ADMIN]").replace(
             "<a class=\"s\" href=\"/cpursx.ps3?mode\">",
