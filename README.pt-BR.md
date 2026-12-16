@@ -89,7 +89,7 @@ Baixe o pacote pronto na página de lançamentos:
 
 - Arquivo da versão atual: **`wMANdroid-v0.3.0.apk`**. Você também pode verificar, baixar e instalar novas versões diretamente em **Configurações do app → Atualizações do aplicativo**.
 - Por ser distribuído fora de loja oficial, autorize a instalação de fontes desconhecidas no Android quando solicitado.
-- O APK desta versão utiliza a chave de assinatura padrão de desenvolvimento (`Android Debug`), mantendo compatibilidade direta de atualização sobre instalações anteriores da `v0.2.0` e `v0.1.0`.
+- Os APKs publicados no GitHub Releases são builds de release (sem depuração) assinados com a chave própria de release. Builds debug são apenas para uso local em desenvolvimento. Se você estiver migrando de uma versão debug anterior (`v0.2.0` ou `v0.1.0`), desinstale-a antes de instalar esta release.
 
 ---
 

@@ -89,7 +89,7 @@ Grab the prebuilt APK from the releases page:
 
 - Current release asset: **`wMANdroid-v0.3.0.apk`**. You can also check for and install updates directly from **App settings → App updates**.
 - When installing outside an app store, grant permission to install apps from unknown sources if prompted by Android.
-- This build is signed with the standard `Android Debug` development key, allowing direct in-place upgrades over `v0.2.0` and `v0.1.0`.
+- Official GitHub Releases are signed with the release signing key (non-debuggable). Debug builds are for local development only. If upgrading from an older debug build (`v0.2.0` or `v0.1.0`), uninstall it first before installing this release.
 
 ---
 
